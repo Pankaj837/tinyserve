@@ -1,0 +1,69 @@
+"""The engine against Hugging Face transformers (reference files from src/tinyserve/reference.py).
+
+Needs an NVIDIA GPU, the built library and the exported weights; skipped otherwise (for example on GitHub's runners).
+"""
+import json
+
+import numpy as np
+import pytest
+
+from src.tinyserve.engine import LIB, Engine
+from src.tinyserve.export import OUT, ROOT
+
+REF = ROOT / "models"
+pytestmark = pytest.mark.skipif(not (LIB.exists() and OUT.exists() and (REF / "ref_greedy.json").exists()),
+                                reason="needs the built engine, exported weights and reference files")
+
+
+@pytest.fixture(scope="module")
+def engine():
+    e = Engine(OUT, max_seq=512)
+    yield e
+    e.close()
+
+
+@pytest.fixture(scope="module")
+def greedy():
+    return json.loads((REF / "ref_greedy.json").read_text(encoding="utf-8"))
+
+
+def test_every_layer_matches_reference(engine):
+    r = np.load(REF / "ref_layers.npz")
+    for p, tok in enumerate(r["ids"]):
+        logits, layers = engine.forward(int(tok), p, layers=True)
+        ref = r["layers"][:, p]
+        rel = np.abs(layers - ref).max(1) / np.abs(ref).max(1)
+        assert rel.max() < 1e-3, (p, rel.max())
+        assert np.abs(logits - r["logits"][p]).max() < 1e-2
+        assert logits.argmax() == r["logits"][p].argmax()
+
+
+def test_greedy_tokens_match_fp32_reference(engine, greedy):
+    for x in greedy["fp32"]:
+        out, _, _ = engine.generate(x["prompt_ids"], len(x["new_ids"]))
+        assert out == x["new_ids"], x["prompt"]
+
+
+@pytest.mark.parametrize("chunk", [1, 3, 16])
+def test_prompt_in_groups_gives_same_tokens(engine, greedy, chunk):
+    engine.set_chunk(chunk)
+    try:
+        for x in greedy["fp32"][:3]:
+            out, _, _ = engine.generate(x["prompt_ids"], 24)
+            assert out == x["new_ids"][:24]
+    finally:
+        engine.set_chunk(16)
+
+
+def test_cuda_graph_gives_same_tokens(engine, greedy):
+    for x in greedy["fp32"][:3]:
+        a, _, _ = engine.generate(x["prompt_ids"], 32, graph=False)
+        b, _, _ = engine.generate(x["prompt_ids"], 32, graph=True)
+        assert a == b
+
+
+def test_cache_limit_is_an_error_not_a_crash(engine):
+    with pytest.raises(RuntimeError):
+        engine.generate([1] * 500, 64)
+    with pytest.raises(RuntimeError):
+        engine.forward(1, 512)

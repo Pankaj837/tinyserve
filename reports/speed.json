@@ -1,0 +1,39 @@
+{
+ "gpu_before": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 0 %, 0 MiB",
+ "new_tokens": 128,
+ "repeats": 5,
+ "prompts": 8,
+ "mean_prompt_tokens": 38.0,
+ "setups": {
+  "transformers, bf16 (eager)": {
+   "decode_tokens_per_s": 22.4,
+   "time_to_first_token_ms": 48.6
+  },
+  "TinyServe, bf16 weights": {
+   "decode_tokens_per_s": 129.7,
+   "time_to_first_token_ms": 131.8
+  },
+  "TinyServe, bf16 weights + CUDA graph": {
+   "decode_tokens_per_s": 138.0,
+   "time_to_first_token_ms": 132.6
+  },
+  "TinyServe, int8 weights + CUDA graph": {
+   "decode_tokens_per_s": 230.9,
+   "time_to_first_token_ms": 115.6
+  },
+  "transformers, bf16, static cache + torch.compile (default)": {
+   "decode_tokens_per_s": 50.0,
+   "time_to_first_token_ms": 24.6
+  }
+ },
+ "copy_bandwidth_gb_s": 155.0,
+ "weight_bytes_per_token": {
+  "bf16": 988067328,
+  "int8": 495930368
+ },
+ "compile_attempts_failed": [
+  "mode reduce-overhead: exit code -11 (segmentation fault inside torch.compile)"
+ ],
+ "copy_bandwidth_gb_s_after": 155.5,
+ "gpu_after": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 75 %, 129 MiB"
+}

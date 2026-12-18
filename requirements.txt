@@ -1,0 +1,12 @@
+# Python side (tokenizer, reference, tests). The engine itself needs only the CUDA toolkit: see setup/cuda_env.sh.
+torch==2.14.1
+transformers==5.27.0
+accelerate==1.16.0
+huggingface_hub==2.6.0
+safetensors==0.8.0
+numpy==2.5.4
+pandas==3.1.2
+pyarrow==26.0.1
+streamlit==1.68.0
+pytest==9.2.0
+ruff==0.17.7

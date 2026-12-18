@@ -1,0 +1,88 @@
+# TinyServe
+
+A small inference engine for the **Qwen2.5-0.5B-Instruct** language model, written from scratch in C++/CUDA:
+no PyTorch inside the engine. It loads the weights, runs every layer with its own GPU kernels, keeps a KV cache, and
+generates text greedily. Measured on a laptop RTX 3050 against Hugging Face transformers, with tests showing it
+produces the same answers.
+
+<!-- numbers:start -->
+| | Result (RTX 3050 laptop GPU, batch 1) |
+|---|---|
+| Decode speed, bf16 weights | **138 tokens/s** vs 22 for transformers (eager) and 50 with static cache + torch.compile (default) |
+| Share of the GPU's measured memory speed used (bf16) | 88% |
+| Decode speed, int8 weights | 231 tokens/s |
+| Matches transformers | every layer to 3e-05; same greedy tokens on all test prompts |
+| int8 perplexity change | 40.374 -> 40.252 |
+<!-- numbers:end -->
+
+Full tables: [RESULTS.md](RESULTS.md).
+
+## What is inside
+
+| Part | File |
+|---|---|
+| Weight converter: Hugging Face safetensors -> one flat file; q/k/v and gate/up matrices fused | `src/tinyserve/export.py` |
+| The engine: 9 CUDA kernels, KV cache, CUDA graph, C API | `csrc/engine.cu` |
+| Python wrapper (ctypes) | `src/tinyserve/engine.py` |
+| Reference outputs from transformers | `src/tinyserve/reference.py` |
+| Tests: every layer, greedy tokens, prompt grouping, CUDA graph, file format, claims | `tests/` |
+| Speed and int8 quality measurements | `src/tinyserve/bench.py`, `src/tinyserve/quality.py` |
+| Demo: chat through the engine, compare with transformers | `src/tinyserve/app.py` (`streamlit run src/tinyserve/app.py`) |
+
+### How a token is made
+
+For each of the 24 layers: RMSNorm -> one matrix-vector product for q, k and v (with bias) -> rotary position
+embedding, then k and v go into the cache -> attention over the cache (grouped-query: 14 query heads share 2 key/value
+heads) -> output projection added to the residual -> RMSNorm -> one product for gate and up -> SwiGLU -> down
+projection added to the residual. Then a final RMSNorm, the output layer (the embedding matrix, which is shared) and
+argmax.
+
+### Design choices
+
+- **Batch 1 decoding is limited by memory, not arithmetic**: every new token reads all ~1 GB of weights once. So the
+  main kernel is a matrix-vector product where each warp owns one output row and reads it with 16-byte loads, and
+  the activations sit in shared memory. Activations and the KV cache are kept in fp32 so the result matches the
+  fp32 reference closely.
+- **Prompt in groups**: the prompt goes through up to 16 tokens at a time, so each weight is read once per group
+  instead of once per token.
+- **CUDA graph**: the ~220 kernel launches of one decode step (plus argmax) are recorded once and replayed, which
+  removes the CPU launch cost; the next token never leaves the GPU until it is read back.
+- **int8 weights** (optional): each weight row is stored as int8 with one fp32 scale, halving the bytes read per
+  token. Quality is measured, not assumed.
+
+## Run it
+
+Needs an NVIDIA GPU (built for RTX 30xx, `sm_86`; set `ARCH` for others), WSL2 or Linux, Python 3.12.
+
+```bash
+pip install -r requirements.txt
+pip install nvidia-cuda-nvcc==13.0.88 nvidia-cuda-crt==13.0.88 nvidia-nvvm==13.0.88 nvidia-cuda-cccl==13.0.85
+bash setup/run_all.sh          # build, export weights (~1 GB), reference, tests, quality, speed
+```
+
+```python
+from transformers import AutoTokenizer
+from src.tinyserve.engine import Engine
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+ids = tok.apply_chat_template([{"role": "user", "content": "What is a KV cache?"}], add_generation_prompt=True)
+out, prompt_ms, decode_ms = Engine().generate(ids, 128)
+print(tok.decode(out))
+```
+
+## Limits
+
+- Batch 1 and greedy decoding only; no sampling, no serving of many users at once.
+- One model shape (Qwen2.5-0.5B) is built in; other models need code changes.
+- The prompt is processed with matrix-vector kernels in groups of up to 16, not with tensor-core matrix
+  multiplication, so the first token comes later than with transformers (see RESULTS.md); only the token-by-token
+  part is faster.
+- Measured on one laptop GPU; numbers on other GPUs will differ.
+
+## Credits
+
+Model: [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) (Apache 2.0). Reference outputs
+and tokenizer: Hugging Face transformers. Perplexity text: the amazon_polarity test split.
+
+## License
+
+MIT (code). The model weights keep their own license.

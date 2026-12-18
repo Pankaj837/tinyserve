@@ -1,0 +1,33 @@
+name: tests
+# GitHub's runners have no GPU: the engine is compiled with nvcc (CUDA 13.0 from NVIDIA's PyPI packages) to prove it
+# builds, the format tests run, and the GPU tests are skipped. Run the full tests locally with setup/run_all.sh.
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+          pip install nvidia-cuda-nvcc==13.0.88 nvidia-cuda-crt==13.0.88 nvidia-nvvm==13.0.88 \
+            nvidia-cuda-cccl==13.0.85 nvidia-cuda-runtime==13.0.96
+      - name: Build the engine
+        run: VENV="$(python -c 'import sys; print(sys.prefix)')" bash setup/build.sh
+      - name: Code check
+        run: ruff check src tests
+      - name: Test
+        run: python -m pytest -q -rs
+        env:
+          PYTHONPATH: .

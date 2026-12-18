@@ -1,0 +1,16 @@
+{
+ "text": "fancyzhx/amazon_polarity test, first 100 reviews, up to 128 tokens each",
+ "tokens_scored": 9077,
+ "perplexity": {
+  "transformers fp32": 40.37411885924995,
+  "TinyServe bf16 weights": 40.37411889782041,
+  "TinyServe int8 weights": 40.25154282279639
+ },
+ "greedy_tokens_same_as_fp32_reference": {
+  "TinyServe bf16 weights": 1.0,
+  "TinyServe int8 weights": 0.745,
+  "transformers bf16": 0.706
+ },
+ "layer_test_tokens": 34,
+ "layer_max_relative_difference": 2.93237480946118e-05
+}

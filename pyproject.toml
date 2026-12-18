@@ -1,0 +1,17 @@
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+extend-exclude = ["models", "build"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "B", "I"]
+ignore = ["E501", "B905", "E741"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.codespell]
+ignore-words-list = "te"
+
+[tool.bandit]
+exclude_dirs = ["models", "build"]
