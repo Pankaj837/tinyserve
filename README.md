@@ -8,7 +8,7 @@ produces the same answers.
 <!-- numbers:start -->
 | | Result (RTX 3050 laptop GPU, batch 1) |
 |---|---|
-| Decode speed, bf16 weights | **138 tokens/s** vs 22 for transformers (eager) and 50 with static cache + torch.compile (default) |
+| Decode speed, bf16 weights | **138 tokens/s** vs 33 for transformers (eager) and 74 with static cache + torch.compile (default) |
 | Share of the GPU's measured memory speed used (bf16) | 88% |
 | Decode speed, int8 weights | 231 tokens/s |
 | Matches transformers | every layer to 3e-05; same greedy tokens on all test prompts |

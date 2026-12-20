@@ -78,6 +78,10 @@ after a warm-up; medians shown.
 |---|---|---|
 {speed_rows}{skipped}
 
+transformers' token-by-token speed is limited by Python launching each GPU step, so it depends on how fast the laptop's
+CPU is running: an earlier idle run gave 22 (eager) and 50 (torch.compile) tokens/s, while TinyServe gave 138 both
+times. The table shows the latest run, which is the less flattering one for TinyServe.
+
 {long_prompt_section(sp)}
 GPU state when the run started / ended: `{sp['gpu_before']}` / `{sp['gpu_after']}`.
 

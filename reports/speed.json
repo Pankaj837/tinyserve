@@ -6,27 +6,27 @@
  "mean_prompt_tokens": 38.0,
  "setups": {
   "transformers, bf16 (eager)": {
-   "decode_tokens_per_s": 22.4,
-   "time_to_first_token_ms": 48.6
+   "decode_tokens_per_s": 32.7,
+   "time_to_first_token_ms": 31.7
   },
   "TinyServe, bf16 weights": {
-   "decode_tokens_per_s": 129.7,
-   "time_to_first_token_ms": 131.8
+   "decode_tokens_per_s": 132.7,
+   "time_to_first_token_ms": 28.6
   },
   "TinyServe, bf16 weights + CUDA graph": {
-   "decode_tokens_per_s": 138.0,
-   "time_to_first_token_ms": 132.6
+   "decode_tokens_per_s": 138.3,
+   "time_to_first_token_ms": 28.9
   },
   "TinyServe, int8 weights + CUDA graph": {
    "decode_tokens_per_s": 230.9,
-   "time_to_first_token_ms": 115.6
+   "time_to_first_token_ms": 25.4
   },
   "transformers, bf16, static cache + torch.compile (default)": {
-   "decode_tokens_per_s": 50.0,
-   "time_to_first_token_ms": 24.6
+   "decode_tokens_per_s": 74.4,
+   "time_to_first_token_ms": 20.7
   }
  },
- "copy_bandwidth_gb_s": 155.0,
+ "copy_bandwidth_gb_s": 155.7,
  "weight_bytes_per_token": {
   "bf16": 988067328,
   "int8": 495930368
@@ -34,6 +34,12 @@
  "compile_attempts_failed": [
   "mode reduce-overhead: exit code -11 (segmentation fault inside torch.compile)"
  ],
- "copy_bandwidth_gb_s_after": 155.5,
- "gpu_after": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 75 %, 129 MiB"
+ "long_prompt_tokens": 512,
+ "long_prompt_first_token_ms": {
+  "TinyServe, tiled matrix multiply": 245.0,
+  "TinyServe, grouped matrix-vector": 1793.4,
+  "transformers, bf16 (eager)": 52.3
+ },
+ "copy_bandwidth_gb_s_after": 155.6,
+ "gpu_after": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 78 %, 131 MiB"
 }
