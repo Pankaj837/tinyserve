@@ -1,0 +1,36 @@
+[
+ {
+  "date": "2026-12-18",
+  "decode_tokens_per_s": {
+   "transformers, bf16 (eager)": 22.4,
+   "TinyServe, bf16 weights + CUDA graph": 138.0,
+   "TinyServe, int8 weights + CUDA graph": 230.9,
+   "transformers, bf16, static cache + torch.compile (default)": 50.0
+  },
+  "long_prompt_first_token_ms": {}
+ },
+ {
+  "date": "2026-12-20",
+  "decode_tokens_per_s": {
+   "transformers, bf16 (eager)": 32.7,
+   "TinyServe, bf16 weights + CUDA graph": 138.3,
+   "TinyServe, int8 weights + CUDA graph": 230.9,
+   "transformers, bf16, static cache + torch.compile (default)": 74.4
+  },
+  "long_prompt_first_token_ms": {
+   "transformers, bf16 (eager)": 52.3
+  }
+ },
+ {
+  "date": "2026-12-20",
+  "decode_tokens_per_s": {
+   "transformers, bf16 (eager)": 16.4,
+   "TinyServe, bf16 weights + CUDA graph": 137.8,
+   "TinyServe, int8 weights + CUDA graph": 223.9,
+   "transformers, bf16, static cache + torch.compile (default)": 37.8
+  },
+  "long_prompt_first_token_ms": {
+   "transformers, bf16 (eager)": 162.9
+  }
+ }
+]

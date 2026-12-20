@@ -81,3 +81,16 @@ def test_cache_limit_is_an_error_not_a_crash(engine):
         engine.generate([1] * 500, 64)
     with pytest.raises(RuntimeError):
         engine.forward(1, 512)
+
+
+def test_split_decode_attention_matches_one_block_per_head(engine, greedy):
+    """New-token attention split over the cache gives the same logits as the plain kernel, past several 64-key chunks."""
+    ids = (greedy["fp32"][0]["prompt_ids"] * 10)[:200]
+    out = {}
+    for on in (False, True):
+        engine.set_split_decode(on)
+        for p, t in enumerate(ids):
+            logits = engine.forward(t, p)
+        out[on] = logits
+    engine.set_split_decode(True)
+    assert np.abs(out[True] - out[False]).max() < 1e-3

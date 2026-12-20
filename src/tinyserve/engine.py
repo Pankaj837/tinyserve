@@ -58,6 +58,10 @@ class Engine:
         """Kernel for the prompt: "tensor" (default), "tensor-bf16", "tiled" or "matvec"."""
         self._check(self.lib.ts_set_prompt_kernel(ctypes.c_void_p(self.h), PROMPT_KERNELS.index(name)))
 
+    def set_split_decode(self, on: bool):
+        """New-token attention split over the cache (default) or one block per head (for comparison)."""
+        self._check(self.lib.ts_set_split_decode(ctypes.c_void_p(self.h), int(on)))
+
     def close(self):
         if self.h:
             self.lib.ts_free(self.h)

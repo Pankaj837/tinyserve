@@ -402,6 +402,83 @@ __global__ void __launch_bounds__(PA_THREADS) prompt_attention_kernel(const floa
     }
 }
 
+// Attention for one new token, split over the cache ("split-K"): one block per (KV head, 64 cached positions), so a
+// long cache is spread over many blocks. Each block loads its 64 keys and values once (coalesced) for the 7 query heads
+// that share them, and writes an unnormalised partial result with its maximum and sum; decode_combine_kernel merges
+// the parts. Blocks past the current position exit at once, so the grid can stay fixed inside the CUDA graph.
+constexpr int DA_CH = 64, DA_G = H / KVH;
+__global__ void __launch_bounds__(256) decode_attention_kernel(const float* qkv, const float* kc, const float* vc,
+                                                              const int* pos_p, float* part) {
+    __shared__ float Q[DA_G][HD];
+    __shared__ float Ks[DA_CH][HD + 1];
+    __shared__ float Vs[DA_CH][HD];
+    __shared__ float P[DA_G][DA_CH];
+    int pos = *pos_p, kvh = blockIdx.x, c = blockIdx.y, k0 = c * DA_CH, tid = threadIdx.x;
+    if (k0 > pos) return;
+    int n = min(DA_CH, pos - k0 + 1);
+    for (int i = tid; i < DA_G * HD; i += 256) Q[i / HD][i % HD] = qkv[(kvh * DA_G + i / HD) * HD + i % HD] * 0.125f;
+    for (int i = tid; i < n * HD; i += 256) {
+        size_t off = (size_t)(k0 + i / HD) * KVH * HD + kvh * HD + i % HD;
+        Ks[i / HD][i % HD] = kc[off];
+        Vs[i / HD][i % HD] = vc[off];
+    }
+    __syncthreads();
+    int w = tid / 32, lane = tid % 32;
+    if (w < DA_G) {  // warp w: query head kvh * 7 + w; lane: keys lane and lane + 32
+        float sc[2], mx = -INFINITY;
+#pragma unroll
+        for (int u = 0; u < 2; ++u) {
+            int j = lane + 32 * u;
+            float v = -INFINITY;
+            if (j < n) {
+                v = 0.f;
+#pragma unroll 16
+                for (int d = 0; d < HD; ++d) v += Q[w][d] * Ks[j][d];
+            }
+            sc[u] = v;
+            mx = fmaxf(mx, v);
+        }
+        for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffff, mx, o));
+        float sum = 0.f;
+#pragma unroll
+        for (int u = 0; u < 2; ++u) {
+            float e = expf(sc[u] - mx);  // exp(-inf) = 0 for keys past the end
+            P[w][lane + 32 * u] = e;
+            sum += e;
+        }
+        for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffff, sum, o);
+        __syncwarp();
+        float o0 = 0.f, o1 = 0.f;
+        for (int j = 0; j < n; ++j) {
+            float pj = P[w][j];
+            o0 += pj * Vs[j][lane];
+            o1 += pj * Vs[j][lane + 32];
+        }
+        float* dst = part + ((size_t)(kvh * DA_G + w) * gridDim.y + c) * (HD + 2);
+        dst[lane] = o0;
+        dst[lane + 32] = o1;
+        if (lane == 0) {
+            dst[HD] = mx;
+            dst[HD + 1] = sum;
+        }
+    }
+}
+
+// Merges the parts of decode_attention_kernel: one block per query head, one thread per dimension.
+__global__ void decode_combine_kernel(const float* part, const int* pos_p, float* out, int nch) {
+    int h = blockIdx.x, d = threadIdx.x, used = *pos_p / DA_CH + 1;
+    const float* p = part + (size_t)h * nch * (HD + 2);
+    float mx = -INFINITY;
+    for (int c = 0; c < used; ++c) mx = fmaxf(mx, p[c * (HD + 2) + HD]);
+    float num = 0.f, den = 0.f;
+    for (int c = 0; c < used; ++c) {
+        float f = expf(p[c * (HD + 2) + HD] - mx);
+        num += f * p[c * (HD + 2) + d];
+        den += f * p[c * (HD + 2) + HD + 1];
+    }
+    out[h * HD + d] = num / den;
+}
+
 // Causal attention: one block per (query head, token); grouped-query, 7 query heads share a KV head. Token t sits at
 // position *pos_p + t and sees the cache up to and including itself.
 __global__ void attention_kernel(const float* qkv, const float* kc, const float* vc, const int* pos_p, float* out) {
@@ -505,6 +582,8 @@ struct Model {
     int chunk = MAXT;  // prompt tokens per pass (1 = one at a time)
     // prompt kernel: 0 grouped matrix-vector, 1 tiled fp32, 2 tensor cores with split activations, 3 tensor cores bf16
     int prompt_kernel = 2;
+    bool split_decode = true;  // new-token attention split over the cache (false: one block per head, for comparison)
+    float* att_part = nullptr;  // partial results of the split attention
     float *x, *xn, *qkv, *att, *gu, *act, *logits, *kc, *vc, *cos_t, *sin_t;
     int *tok, *pos;
     __nv_bfloat16* xsplit = nullptr;  // prompt activations split into bf16 hi and lo, for the tensor-core kernel
@@ -586,7 +665,12 @@ int step(Model& m, int ntok, float* layers_out) {
         gemv(m, ly.qkv, m.xn, ly.qkv_bias, nullptr, m.qkv, ntok);
         rope_store_kernel<<<ntok, (H + KVH) * HD / 2, 0, s>>>(m.qkv, m.cos_t, m.sin_t, m.pos, m.kc + l * kv_layer,
                                                               m.vc + l * kv_layer);
-        if (ntok > 1 && m.prompt_kernel >= 2)
+        if (ntok == 1 && m.split_decode) {
+            int nch = (m.max_seq + DA_CH - 1) / DA_CH;
+            decode_attention_kernel<<<dim3(KVH, nch), 256, 0, s>>>(m.qkv, m.kc + l * kv_layer, m.vc + l * kv_layer,
+                                                                   m.pos, m.att_part);
+            decode_combine_kernel<<<H, HD, 0, s>>>(m.att_part, m.pos, m.att, nch);
+        } else if (ntok > 1 && m.prompt_kernel >= 2)
             prompt_attention_kernel<<<dim3(KVH, (ntok + PA_T - 1) / PA_T), PA_THREADS, 0, s>>>(
                 m.qkv, m.kc + l * kv_layer, m.vc + l * kv_layer, m.pos, m.att, ntok);
         else
@@ -711,6 +795,8 @@ int load(Model& m, const char* path, int max_seq, bool int8) {
     CK(cudaMalloc(&m.vc, kv));
     CK(cudaMalloc(&m.tok, MAXT * sizeof(int)));
     CK(cudaMalloc(&m.xsplit, 2 * (size_t)MAXT * FF * sizeof(__nv_bfloat16)));
+    CK(cudaMalloc(&m.att_part, (size_t)H * ((max_seq + DA_CH - 1) / DA_CH) * (HD + 2) * sizeof(float)));
+    m.extra.push_back(m.att_part);
     m.extra.push_back(m.xsplit);
     CK(cudaMalloc(&m.pos, sizeof(int)));
     // rotary tables, computed like the reference: fp32 inverse frequencies times fp32 position
@@ -828,6 +914,15 @@ int ts_generate(void* h, const int* prompt, int n_prompt, int max_new, int eos, 
 int ts_set_prompt_kernel(void* h, int k) {
     if (k < 0 || k > 3) return g_error = "prompt kernel must be 0..3", -1;
     ((Model*)h)->prompt_kernel = k;
+    return 0;
+}
+
+// New-token attention split over the cache (1, default) or one block per head (0), for comparison.
+int ts_set_split_decode(void* h, int on) {
+    Model* m = (Model*)h;
+    m->split_decode = on != 0;
+    if (m->graph_exec) cudaGraphExecDestroy(m->graph_exec), m->graph_exec = nullptr;  // re-record with the new kernels
+    if (m->graph) cudaGraphDestroy(m->graph), m->graph = nullptr;
     return 0;
 }
 

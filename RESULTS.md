@@ -16,37 +16,50 @@ after a warm-up; medians shown.
 
 | Setup | Tokens/s | First token |
 |---|---|---|
-| transformers, bf16 (eager) | 33 | 32 ms |
-| TinyServe, bf16 weights | 133 | 29 ms |
-| TinyServe, bf16 weights + CUDA graph | 138 | 29 ms |
-| TinyServe, int8 weights + CUDA graph | 231 | 25 ms |
-| transformers, bf16, static cache + torch.compile (default) | 74 | 21 ms |
+| transformers, bf16 (eager) | 16 | 67 ms |
+| TinyServe, bf16 weights | 129 | 17 ms |
+| TinyServe, bf16 weights + CUDA graph | 138 | 18 ms |
+| TinyServe, int8 weights + CUDA graph | 224 | 20 ms |
+| transformers, bf16, static cache + torch.compile (default) | 38 | 36 ms |
 
 `torch.compile` attempts that failed on this machine: mode reduce-overhead: exit code -11 (segmentation fault inside torch.compile)
 
-transformers' token-by-token speed is limited by Python launching each GPU step, so it depends on how fast the laptop's
-CPU is running: an earlier idle run gave 22 (eager) and 50 (torch.compile) tokens/s, while TinyServe gave 138 both
-times. The table shows the latest run, which is the less flattering one for TinyServe.
+**Every run (decode tokens/s, GPU idle each time):**
+
+| Run | transformers, bf16 (eager) | TinyServe, bf16 weights + CUDA graph | TinyServe, int8 weights + CUDA graph | transformers, bf16, static cache + torch.compile (default) |
+|---|---|---|---|---|
+| 1 (2026-12-18) | 22 | 138 | 231 | 50 |
+| 2 (2026-12-20) | 33 | 138 | 231 | 74 |
+| 3 (2026-12-20) | 16 | 138 | 224 | 38 |
+
+transformers launches each GPU step from Python, so its speed follows the laptop CPU's clock, which changes from run
+to run; TinyServe replays one CUDA graph per token and stays the same. The headline numbers compare TinyServe with the
+**best** transformers run, not the latest.
 
 **Prompt processing (512-token prompt, time to the first new token):**
 
 | Setup | First token |
 |---|---|
-| TinyServe, tiled matrix multiply | 245 ms |
-| TinyServe, grouped matrix-vector | 1793 ms |
-| transformers, bf16 (eager) | 52 ms |
+| TinyServe, tensor cores (split activations) | 108 ms |
+| TinyServe, tensor cores (bf16 activations) | 86 ms |
+| TinyServe, tiled fp32 matrix multiply | 244 ms |
+| TinyServe, grouped matrix-vector | 1812 ms |
+| transformers, bf16 (eager) | 163 ms (this run; its best run 52 ms) |
 
-The prompt runs through a tiled fp32 matrix-multiply kernel (64 x 64 tiles), 7.3x faster than the
-matrix-vector kernel used before; transformers is still 4.7x faster here. transformers uses tensor cores (bf16) for the prompt and TinyServe does
-not yet, so that is the next step for long prompts.
+The default prompt path multiplies on the tensor cores. Activations are fp32, so each is split into two bf16 numbers
+(high and low part) and both are multiplied, which keeps close to fp32 accuracy (same greedy tokens as fp32 in the
+tests) for twice the tensor-core work; "bf16 activations" drops the low part. Attention for the prompt reads each cached
+key once per 8 tokens and 7 heads, with a running softmax. Together: 16.9x faster than the matrix-vector
+path; transformers' best run is still 2.1x faster (108 vs 52 ms). Further speed would need hand-written `mma` instructions and deeper
+pipelining (the `wmma` kernel reaches about half of the GPU's tensor-core peak).
 
-GPU state when the run started / ended: `NVIDIA GeForce RTX 3050 6GB Laptop GPU, 0 %, 0 MiB` / `NVIDIA GeForce RTX 3050 6GB Laptop GPU, 78 %, 131 MiB`.
+GPU state when the run started / ended: `NVIDIA GeForce RTX 3050 6GB Laptop GPU, 0 %, 0 MiB` / `NVIDIA GeForce RTX 3050 6GB Laptop GPU, 0 %, 131 MiB`.
 
 **How close to the limit?** At batch 1 every new token must read all the weights once, so speed is capped by memory
-speed. A plain GPU memory copy here reaches 156 GB/s (measured, 156 GB/s after the run).
-Reading 0.988 GB of bf16 weights per token, TinyServe moves 137 GB/s
-(88% of that copy speed); with int8 (0.496 GB per token) 115 GB/s
-(74%). The ceiling for bf16 weights is therefore about 158 tokens/s on this GPU.
+speed. A plain GPU memory copy here reaches 155 GB/s (measured, 152 GB/s after the run).
+Reading 0.988 GB of bf16 weights per token, TinyServe moves 136 GB/s
+(88% of that copy speed); with int8 (0.496 GB per token) 111 GB/s
+(72%). The ceiling for bf16 weights is therefore about 157 tokens/s on this GPU.
 
 ## 3. Does int8 hurt?
 

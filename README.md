@@ -8,9 +8,9 @@ produces the same answers.
 <!-- numbers:start -->
 | | Result (RTX 3050 laptop GPU, batch 1) |
 |---|---|
-| Decode speed, bf16 weights | **138 tokens/s** vs 33 for transformers (eager) and 74 with static cache + torch.compile (default) |
+| Decode speed, bf16 weights | **138 tokens/s** vs 33 for transformers (eager) and 74 with static cache + torch.compile (default) (their best of 3 runs) |
 | Share of the GPU's measured memory speed used (bf16) | 88% |
-| Decode speed, int8 weights | 231 tokens/s |
+| Decode speed, int8 weights | 224 tokens/s |
 | Matches transformers | every layer to 3e-05; same greedy tokens on all test prompts |
 | int8 perplexity change | 40.374 -> 40.252 |
 <!-- numbers:end -->
@@ -22,7 +22,7 @@ Full tables: [RESULTS.md](RESULTS.md).
 | Part | File |
 |---|---|
 | Weight converter: Hugging Face safetensors -> one flat file; q/k/v and gate/up matrices fused | `src/tinyserve/export.py` |
-| The engine: 12 CUDA kernels, KV cache, CUDA graph, C API | `csrc/engine.cu` |
+| The engine: 14 CUDA kernels, KV cache, CUDA graph, C API | `csrc/engine.cu` |
 | Python wrapper (ctypes) | `src/tinyserve/engine.py` |
 | Reference outputs from transformers | `src/tinyserve/reference.py` |
 | Tests: every layer, greedy tokens, prompt grouping, CUDA graph, file format, claims | `tests/` |
@@ -46,6 +46,8 @@ argmax.
 - **Prompt on the tensor cores**: up to 128 prompt tokens go through a `wmma` matrix multiply (64 x 128 tiles,
   double-buffered with `cp.async`). fp32 activations are split into two bf16 parts so accuracy stays close to fp32;
   prompt attention reads each cached key once per 8 tokens and 7 heads, with a running softmax.
+- **Long chats**: attention for each new token is split over the cache in chunks of 64 positions across many
+  blocks, then merged, so decode speed barely drops as the chat grows (see RESULTS.md).
 - **CUDA graph**: the ~220 kernel launches of one decode step (plus argmax) are recorded once and replayed, which
   removes the CPU launch cost; the next token never leaves the GPU until it is read back.
 - **int8 weights** (optional): each weight row is stored as int8 with one fp32 scale, halving the bytes read per

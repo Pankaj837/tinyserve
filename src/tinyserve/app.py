@@ -44,7 +44,10 @@ if st.button("Generate", type="primary"):
     with cols[0]:
         st.subheader(f"TinyServe ({weights})")
         st.write(tok.decode(out, skip_special_tokens=True))
-        st.metric("Decode speed", f"{(len(out) - 1) / (decode_ms / 1000):.0f} tokens/s")
+        a, b = st.columns(2)
+        a.metric("Decode speed", f"{(len(out) - 1) / (decode_ms / 1000):.0f} tokens/s")
+        b.metric("Speed incl. prompt", f"{len(out) / ((prompt_ms + decode_ms) / 1000):.0f} tokens/s",
+                 help="Same measure as shown for transformers, for a fair side-by-side comparison")
         st.caption(f"{len(ids)} prompt tokens in {prompt_ms:.0f} ms; {len(out)} new tokens.")
     if compare:
         m = hf_model()
@@ -61,4 +64,4 @@ if st.button("Generate", type="primary"):
             st.subheader("transformers (bf16)")
             st.write(tok.decode(hf_out, skip_special_tokens=True))
             st.metric("Speed incl. prompt", f"{len(hf_out) / secs:.0f} tokens/s")
-            st.caption("Includes the prompt time, so slightly lower than its pure decode speed.")
+            st.caption("Includes the prompt time; compare with TinyServe's 'Speed incl. prompt'.")

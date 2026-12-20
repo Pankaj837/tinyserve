@@ -15,7 +15,7 @@ def load(name):
     return json.loads((REPORTS / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def long_prompt_section(sp: dict) -> str:
+def long_prompt_section(sp: dict, hist: list) -> str:
     """Prompt-processing comparison, written from the measured numbers only."""
     lp = sp.get("long_prompt_first_token_ms")
     if not lp:
@@ -23,10 +23,11 @@ def long_prompt_section(sp: dict) -> str:
     n = sp["long_prompt_tokens"]
     best = lp["TinyServe, tensor cores (split activations)"]
     old = lp["TinyServe, grouped matrix-vector"]
-    hf = lp["transformers, bf16 (eager)"]
-    rows = "\n".join(f"| {k} | {v:.0f} ms |" for k, v in lp.items())
-    verdict = (f"{hf / best:.1f}x faster than transformers" if best < hf
-               else f"transformers is still {best / hf:.1f}x faster")
+    hf = min(r["long_prompt_first_token_ms"][EAGER] for r in hist if r["long_prompt_first_token_ms"])  # its best run
+    rows = "\n".join(f"| {k} | {v:.0f} ms" + (f" (this run; its best run {hf:.0f} ms)" if k == EAGER else "") + " |"
+                     for k, v in lp.items())
+    verdict = (f"{hf / best:.1f}x faster than transformers' best run" if best < hf
+               else f"transformers' best run is still {best / hf:.1f}x faster")
     return f"""**Prompt processing ({n}-token prompt, time to the first new token):**
 
 | Setup | First token |
@@ -42,12 +43,45 @@ pipelining (the `wmma` kernel reaches about half of the GPU's tensor-core peak).
 """
 
 
+EAGER = "transformers, bf16 (eager)"
+
+
+def history_section(hist: list) -> str:
+    """Every benchmark run, because transformers' speed moves with the CPU clock while TinyServe's does not."""
+    names = list(dict.fromkeys(k for r in hist for k in r["decode_tokens_per_s"]))
+    head = "| Run | " + " | ".join(names) + " |\n|---|" + "---|" * len(names)
+    rows = "\n".join(f"| {i + 1} ({r['date']}) | " + " | ".join(
+        f"{r['decode_tokens_per_s'][k]:.0f}" if k in r["decode_tokens_per_s"] else "-" for k in names) + " |"
+        for i, r in enumerate(hist))
+    return f"""**Every run (decode tokens/s, GPU idle each time):**
+
+{head}
+{rows}
+
+transformers launches each GPU step from Python, so its speed follows the laptop CPU's clock, which changes from run
+to run; TinyServe replays one CUDA graph per token and stays the same. The headline numbers compare TinyServe with the
+**best** transformers run, not the latest.
+"""
+
+
+def long_context_section(sp: dict) -> str:
+    lc = sp.get("long_context_decode_tokens_per_s")
+    if not lc:
+        return ""
+    a, b = lc["split over the cache"], lc["one block per head"]
+    return f"""**Long chats (decode speed after a 1536-token prompt):** {a:.0f} tokens/s with the new-token attention split over
+the cache in chunks of 64 positions (many blocks, each key read once for the 7 heads that share it), vs {b:.0f} tokens/s
+with one block per head.
+"""
+
+
 def build():
     sp, q = load("speed"), load("quality")
     st = sp["setups"]
-    hf = st["transformers, bf16 (eager)"]
     best_hf_name = max((k for k in st if k.startswith("transformers")), key=lambda k: st[k]["decode_tokens_per_s"])
-    best_hf = st[best_hf_name]
+    hist = load("speed_history")
+    hf_best = max(r["decode_tokens_per_s"][EAGER] for r in hist)        # most favourable run for transformers
+    hfc_best = max(r["decode_tokens_per_s"].get(best_hf_name, 0) for r in hist)
     bf, i8 = st["TinyServe, bf16 weights + CUDA graph"], st["TinyServe, int8 weights + CUDA graph"]
     ppl, agree = q["perplexity"], q["greedy_tokens_same_as_fp32_reference"]
 
@@ -82,11 +116,9 @@ after a warm-up; medians shown.
 |---|---|---|
 {speed_rows}{skipped}
 
-transformers' token-by-token speed is limited by Python launching each GPU step, so it depends on how fast the laptop's
-CPU is running: an earlier idle run gave 22 (eager) and 50 (torch.compile) tokens/s, while TinyServe gave 138 both
-times. The table shows the latest run, which is the less flattering one for TinyServe.
-
-{long_prompt_section(sp)}
+{history_section(hist)}
+{long_prompt_section(sp, hist)}
+{long_context_section(sp)}
 GPU state when the run started / ended: `{sp['gpu_before']}` / `{sp['gpu_after']}`.
 
 **How close to the limit?** At batch 1 every new token must read all the weights once, so speed is capped by memory
@@ -115,7 +147,7 @@ rounding difference once two tokens are nearly tied.
     block = f"""{START}
 | | Result (RTX 3050 laptop GPU, batch 1) |
 |---|---|
-| Decode speed, bf16 weights | **{bf['decode_tokens_per_s']:.0f} tokens/s** vs {hf['decode_tokens_per_s']:.0f} for transformers (eager){'' if best_hf_name.endswith('(eager)') else f" and {best_hf['decode_tokens_per_s']:.0f} with {best_hf_name.split(', ', 2)[-1]}"} |
+| Decode speed, bf16 weights | **{bf['decode_tokens_per_s']:.0f} tokens/s** vs {hf_best:.0f} for transformers (eager){'' if best_hf_name.endswith('(eager)') else f" and {hfc_best:.0f} with {best_hf_name.split(', ', 2)[-1]}"} (their best of {len(hist)} runs) |
 | Share of the GPU's measured memory speed used (bf16) | {100 * used(bf, 'bf16') / bw:.0f}% |
 | Decode speed, int8 weights | {i8['decode_tokens_per_s']:.0f} tokens/s |
 | Matches transformers | every layer to {q['layer_max_relative_difference']:.0e}; same greedy tokens on all test prompts |

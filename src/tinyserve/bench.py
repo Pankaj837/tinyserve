@@ -107,6 +107,20 @@ def long_prompt_ms(tok):
     return out
 
 
+def long_context_decode(tok):
+    """Decode speed after a 1536-token prompt, with the new-token attention split over the cache or not."""
+    ids = tok(" ".join(PROMPTS) * 60).input_ids[:1536]
+    e = Engine(OUT, max_seq=2048)
+    out = {}
+    for name, on in (("split over the cache", True), ("one block per head", False)):
+        e.set_split_decode(on)
+        e.generate(ids, 8, eos=(-1, -1))
+        r = [e.generate(ids, NEW, eos=(-1, -1)) for _ in range(REPEATS)]
+        out[name] = round(statistics.median([(len(o) - 1) / (d / 1000) for o, _, d in r]), 1)
+    e.close()
+    return out
+
+
 @torch.no_grad()
 def run_hf(ids, compiled):  # compiled: False, or a torch.compile mode
     m = AutoModelForCausalLM.from_pretrained(MODEL, revision=REVISION, dtype=torch.bfloat16).cuda().eval()
@@ -170,10 +184,20 @@ def main():
     res["long_prompt_first_token_ms"] = long_prompt_ms(tok)
     for k, v in res["long_prompt_first_token_ms"].items():
         print(f"{LONG}-token prompt, {k:40s} first token {v:7.1f} ms", flush=True)
+    res["long_context_decode_tokens_per_s"] = long_context_decode(tok)
+    for k, v in res["long_context_decode_tokens_per_s"].items():
+        print(f"decode after a 1536-token prompt, attention {k:24s} {v:7.1f} tok/s", flush=True)
     res["copy_bandwidth_gb_s_after"] = round(copy_bandwidth_gb_s(), 1)
     res["gpu_after"] = gpu_busy()
     (ROOT / "reports").mkdir(exist_ok=True)
     (ROOT / "reports" / "speed.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    # every run is kept: transformers' speed depends on the CPU's clock and varies a lot between runs
+    hist_path = ROOT / "reports" / "speed_history.json"
+    hist = json.loads(hist_path.read_text(encoding="utf-8")) if hist_path.exists() else []
+    hist.append({"date": time.strftime("%Y-%m-%d"),
+                 "decode_tokens_per_s": {k: v["decode_tokens_per_s"] for k, v in res["setups"].items()},
+                 "long_prompt_first_token_ms": res["long_prompt_first_token_ms"]})
+    hist_path.write_text(json.dumps(hist, indent=1) + "\n", encoding="utf-8")
 
 
 def child(mode):

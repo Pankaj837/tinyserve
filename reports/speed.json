@@ -6,27 +6,27 @@
  "mean_prompt_tokens": 38.0,
  "setups": {
   "transformers, bf16 (eager)": {
-   "decode_tokens_per_s": 32.7,
-   "time_to_first_token_ms": 31.7
+   "decode_tokens_per_s": 16.4,
+   "time_to_first_token_ms": 67.0
   },
   "TinyServe, bf16 weights": {
-   "decode_tokens_per_s": 132.7,
-   "time_to_first_token_ms": 28.6
+   "decode_tokens_per_s": 128.6,
+   "time_to_first_token_ms": 17.4
   },
   "TinyServe, bf16 weights + CUDA graph": {
-   "decode_tokens_per_s": 138.3,
-   "time_to_first_token_ms": 28.9
+   "decode_tokens_per_s": 137.8,
+   "time_to_first_token_ms": 18.0
   },
   "TinyServe, int8 weights + CUDA graph": {
-   "decode_tokens_per_s": 230.9,
-   "time_to_first_token_ms": 25.4
+   "decode_tokens_per_s": 223.9,
+   "time_to_first_token_ms": 20.0
   },
   "transformers, bf16, static cache + torch.compile (default)": {
-   "decode_tokens_per_s": 74.4,
-   "time_to_first_token_ms": 20.7
+   "decode_tokens_per_s": 37.8,
+   "time_to_first_token_ms": 35.7
   }
  },
- "copy_bandwidth_gb_s": 155.7,
+ "copy_bandwidth_gb_s": 155.0,
  "weight_bytes_per_token": {
   "bf16": 988067328,
   "int8": 495930368
@@ -36,10 +36,12 @@
  ],
  "long_prompt_tokens": 512,
  "long_prompt_first_token_ms": {
-  "TinyServe, tiled matrix multiply": 245.0,
-  "TinyServe, grouped matrix-vector": 1793.4,
-  "transformers, bf16 (eager)": 52.3
+  "TinyServe, tensor cores (split activations)": 107.5,
+  "TinyServe, tensor cores (bf16 activations)": 86.4,
+  "TinyServe, tiled fp32 matrix multiply": 244.0,
+  "TinyServe, grouped matrix-vector": 1811.6,
+  "transformers, bf16 (eager)": 162.9
  },
- "copy_bandwidth_gb_s_after": 155.6,
- "gpu_after": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 78 %, 131 MiB"
+ "copy_bandwidth_gb_s_after": 152.5,
+ "gpu_after": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 0 %, 131 MiB"
 }
