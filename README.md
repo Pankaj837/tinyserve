@@ -73,9 +73,8 @@ print(tok.decode(out))
 
 - Batch 1 and greedy decoding only; no sampling, no serving of many users at once.
 - One model shape (Qwen2.5-0.5B) is built in; other models need code changes.
-- The prompt is processed with matrix-vector kernels in groups of up to 16, not with tensor-core matrix
-  multiplication, so the first token comes later than with transformers (see RESULTS.md); only the token-by-token
-  part is faster.
+- The prompt goes through a tiled fp32 matrix-multiply kernel, not tensor cores, so prompt processing is not
+  as fast as a production engine's (numbers in RESULTS.md); the token-by-token part is where TinyServe is fastest.
 - Measured on one laptop GPU; numbers on other GPUs will differ.
 
 ## Credits

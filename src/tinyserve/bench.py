@@ -73,6 +73,37 @@ def run_engine(ids, int8, graph):
     return statistics.median(speed), statistics.median(first)
 
 
+LONG = 512  # tokens in the long prompt
+
+
+def long_prompt_ms(tok):
+    """Time to the first new token for one 512-token prompt: TinyServe with each prompt kernel, and transformers."""
+    text = " ".join(PROMPTS) * 20
+    ids = tok(text).input_ids[:LONG]
+    out = {}
+    e = Engine(OUT, max_seq=1024)
+    for name, gemm in (("TinyServe, tiled matrix multiply", True), ("TinyServe, grouped matrix-vector", False)):
+        e.set_gemm(gemm)
+        e.generate(ids, 1)
+        out[name] = round(statistics.median([e.generate(ids, 1)[1] for _ in range(REPEATS)]), 1)
+    e.close()
+    m = AutoModelForCausalLM.from_pretrained(MODEL, revision=REVISION, dtype=torch.bfloat16).cuda().eval()
+    x = torch.tensor([ids], device="cuda")
+    kw = dict(do_sample=False, top_p=None, top_k=None, temperature=None, max_new_tokens=1)
+    m.generate(x, **kw)
+    t = []
+    for _ in range(REPEATS):
+        torch.cuda.synchronize()
+        a = time.perf_counter()
+        m.generate(x, **kw)
+        torch.cuda.synchronize()
+        t.append((time.perf_counter() - a) * 1000)
+    out["transformers, bf16 (eager)"] = round(statistics.median(t), 1)
+    del m
+    torch.cuda.empty_cache()
+    return out
+
+
 @torch.no_grad()
 def run_hf(ids, compiled):  # compiled: False, or a torch.compile mode
     m = AutoModelForCausalLM.from_pretrained(MODEL, revision=REVISION, dtype=torch.bfloat16).cuda().eval()
@@ -132,6 +163,10 @@ def main():
         tried.append(f"mode {mode}: exit code {r.returncode}" + (" (segmentation fault inside torch.compile)" if r.returncode == -11 else ""))
     if tried:
         res["compile_attempts_failed"] = tried
+    res["long_prompt_tokens"] = LONG
+    res["long_prompt_first_token_ms"] = long_prompt_ms(tok)
+    for k, v in res["long_prompt_first_token_ms"].items():
+        print(f"{LONG}-token prompt, {k:40s} first token {v:7.1f} ms", flush=True)
     res["copy_bandwidth_gb_s_after"] = round(copy_bandwidth_gb_s(), 1)
     res["gpu_after"] = gpu_busy()
     (ROOT / "reports").mkdir(exist_ok=True)

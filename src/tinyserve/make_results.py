@@ -15,6 +15,29 @@ def load(name):
     return json.loads((REPORTS / f"{name}.json").read_text(encoding="utf-8"))
 
 
+def long_prompt_section(sp: dict) -> str:
+    """Prompt-processing comparison, written from the measured numbers only."""
+    lp = sp.get("long_prompt_first_token_ms")
+    if not lp:
+        return ""
+    n = sp["long_prompt_tokens"]
+    mm, mv, hf = (lp["TinyServe, tiled matrix multiply"], lp["TinyServe, grouped matrix-vector"],
+                  lp["transformers, bf16 (eager)"])
+    rows = "\n".join(f"| {k} | {v:.0f} ms |" for k, v in lp.items())
+    verdict = (f"TinyServe is {hf / mm:.1f}x faster than transformers here" if mm < hf
+               else f"transformers is still {mm / hf:.1f}x faster here")
+    return f"""**Prompt processing ({n}-token prompt, time to the first new token):**
+
+| Setup | First token |
+|---|---|
+{rows}
+
+The prompt runs through a tiled fp32 matrix-multiply kernel (64 x 64 tiles), {mv / mm:.1f}x faster than the
+matrix-vector kernel used before; {verdict}. transformers uses tensor cores (bf16) for the prompt and TinyServe does
+not yet, so that is the next step for long prompts.
+"""
+
+
 def build():
     sp, q = load("speed"), load("quality")
     st = sp["setups"]
@@ -55,12 +78,7 @@ after a warm-up; medians shown.
 |---|---|---|
 {speed_rows}{skipped}
 
-**Where TinyServe is slower:** the time to the first token ({bf['time_to_first_token_ms']:.0f} ms vs {hf['time_to_first_token_ms']:.0f} ms for
-transformers eager and {best_hf['time_to_first_token_ms']:.0f} ms with torch.compile). transformers runs the whole prompt through
-tensor-core matrix multiplication; TinyServe runs it through its matrix-vector kernel in groups of up to 16 tokens, which
-reads each weight once per group but leaves most of the GPU's arithmetic unused. A tiled matrix-multiply kernel for the
-prompt is the obvious next step.
-
+{long_prompt_section(sp)}
 GPU state when the run started / ended: `{sp['gpu_before']}` / `{sp['gpu_after']}`.
 
 **How close to the limit?** At batch 1 every new token must read all the weights once, so speed is capped by memory

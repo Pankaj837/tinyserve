@@ -44,15 +44,29 @@ def test_greedy_tokens_match_fp32_reference(engine, greedy):
         assert out == x["new_ids"], x["prompt"]
 
 
-@pytest.mark.parametrize("chunk", [1, 3, 16])
-def test_prompt_in_groups_gives_same_tokens(engine, greedy, chunk):
+@pytest.mark.parametrize("chunk", [1, 3, 16, 128])
+@pytest.mark.parametrize("gemm", [True, False])
+def test_prompt_in_groups_gives_same_tokens(engine, greedy, chunk, gemm):
     engine.set_chunk(chunk)
+    engine.set_gemm(gemm)
     try:
         for x in greedy["fp32"][:3]:
             out, _, _ = engine.generate(x["prompt_ids"], 24)
             assert out == x["new_ids"][:24]
     finally:
-        engine.set_chunk(16)
+        engine.set_chunk(128)
+        engine.set_gemm(True)
+
+
+def test_matrix_multiply_prompt_matches_matrix_vector_logits(engine, greedy):
+    """The prompt's last-token logits from the tiled kernel and from one-token-at-a-time steps agree closely."""
+    ids = greedy["fp32"][1]["prompt_ids"]
+    a = None
+    for p, t in enumerate(ids):
+        a = engine.forward(t, p)
+    engine.generate(ids, 1)                      # fills the cache again through the matrix-multiply path
+    b = engine.forward(ids[-1], len(ids) - 1)
+    assert np.abs(a - b).max() < 1e-2
 
 
 def test_cuda_graph_gives_same_tokens(engine, greedy):

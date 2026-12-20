@@ -1,8 +1,8 @@
 // TinyServe: a small inference engine for Qwen2.5-0.5B-Instruct, written from scratch in C++/CUDA.
 //
 // Weights stay bf16 on the GPU (optionally int8 with one scale per output row); activations and the KV cache are fp32.
-// Batch 1: prompt tokens go through up to MAXT at a time (each weight is read once per group), then one new
-// token per step. The C API at the bottom is called from Python through ctypes.
+// Batch 1: the prompt goes through up to MAXT tokens at a time with a tiled matrix-multiply kernel, then one new token
+// per step with a matrix-vector kernel. The C API at the bottom is called from Python through ctypes.
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 
@@ -23,7 +23,8 @@ constexpr int D = 896, L = 24, H = 14, KVH = 2, HD = 64, FF = 4864, V = 151936;
 constexpr int QKV = D + 2 * KVH * HD;  // 1152: q, k and v projections fused
 constexpr float EPS = 1e-6f, THETA = 1e6f;
 constexpr int HEADER_BYTES = 4096 * 4;
-constexpr int MAXT = 16;                 // prompt tokens per pass
+constexpr int MAXT = 128;                // prompt tokens per pass
+constexpr int GEMV_GROUP = 16;           // most tokens one matrix-vector call handles (comparison mode)
 constexpr int SHM_LIMIT = 96 * 1024;     // shared memory a block may use on sm_86
 
 std::string g_error;
@@ -154,6 +155,56 @@ __global__ void gemv_int8(const int8_t* __restrict__ W, const float* __restrict_
     }
 }
 
+// Y[m,n] = X[m,:] . W[n,:] (+ bias[n]) (+ residual[m,n]) for M tokens at once: 64 x 64 output tiles, 16-wide K steps
+// through shared memory, each of the 256 threads computing a 4 x 4 block in fp32. Weights are bf16, or int8 with a
+// per-row scale applied at the end. Used for the prompt, where many tokens share every weight. residual may equal Y.
+template <bool INT8>
+__global__ void gemm_kernel(const void* __restrict__ W, const float* __restrict__ scale, const float* __restrict__ X,
+                            const __nv_bfloat16* __restrict__ bias, const float* residual, float* Y, int M, int N, int K) {
+    constexpr int BM = 64, BN = 64, BK = 16;
+    __shared__ float As[BK][BM + 4];
+    __shared__ float Bs[BK][BN + 4];
+    int tid = threadIdx.x, tx = tid % 16, ty = tid / 16;
+    int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
+    float acc[4][4] = {};
+    for (int k0 = 0; k0 < K; k0 += BK) {
+        for (int i = tid; i < BM * BK; i += 256) {
+            int m = i / BK, k = i % BK, gm = m0 + m;
+            As[k][m] = gm < M ? X[(size_t)gm * K + k0 + k] : 0.f;
+        }
+        for (int i = tid; i < BN * BK; i += 256) {
+            int n = i / BK, k = i % BK, gn = n0 + n;
+            size_t off = (size_t)min(gn, N - 1) * K + k0 + k;
+            Bs[k][n] = INT8 ? (float)static_cast<const int8_t*>(W)[off]
+                            : __bfloat162float(static_cast<const __nv_bfloat16*>(W)[off]);
+        }
+        __syncthreads();
+#pragma unroll
+        for (int k = 0; k < BK; ++k) {
+            float4 a = *reinterpret_cast<const float4*>(&As[k][ty * 4]);
+            float4 b = *reinterpret_cast<const float4*>(&Bs[k][tx * 4]);
+            float av[4] = {a.x, a.y, a.z, a.w}, bv[4] = {b.x, b.y, b.z, b.w};
+#pragma unroll
+            for (int i = 0; i < 4; ++i)
+#pragma unroll
+                for (int j = 0; j < 4; ++j) acc[i][j] += av[i] * bv[j];
+        }
+        __syncthreads();
+    }
+#pragma unroll
+    for (int i = 0; i < 4; ++i)
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            int m = m0 + ty * 4 + i, n = n0 + tx * 4 + j;
+            if (m >= M || n >= N) continue;
+            float v = acc[i][j];
+            if (INT8) v *= scale[n];
+            if (bias) v += __bfloat162float(bias[n]);
+            if (residual) v += residual[(size_t)m * N + n];
+            Y[(size_t)m * N + n] = v;
+        }
+}
+
 // Rotary position embedding (rotate-half form) on q and k, then copy k and v into the cache.
 __global__ void rope_store_kernel(float* qkv, const float* cos_t, const float* sin_t, const int* pos_p, float* kc,
                                   float* vc) {  // one block per token
@@ -276,6 +327,7 @@ struct Model {
     int max_seq = 0;
     bool int8 = false;
     int chunk = MAXT;  // prompt tokens per pass (1 = one at a time)
+    bool gemm = true;  // prompt through the tiled matrix multiply (false: grouped matrix-vector, for comparison)
     float *x, *xn, *qkv, *att, *gu, *act, *logits, *kc, *vc, *cos_t, *sin_t;
     int *tok, *pos;
     cudaStream_t stream;
@@ -295,10 +347,18 @@ void gemv_t(Model& m, const Mat& W, const float* x, const __nv_bfloat16* bias, c
 
 // y = x W^T for ntok tokens, in groups as large as shared memory allows (16 for 896 inputs, 4 for 4864).
 void gemv(Model& m, const Mat& W, const float* x, const __nv_bfloat16* bias, const float* residual, float* y, int ntok) {
+    if (ntok > 1 && m.gemm) {
+        dim3 grid((W.rows + 63) / 64, (ntok + 63) / 64);
+        if (W.q)
+            gemm_kernel<true><<<grid, 256, 0, m.stream>>>(W.q, W.scale, x, bias, residual, y, ntok, W.rows, W.cols);
+        else
+            gemm_kernel<false><<<grid, 256, 0, m.stream>>>(W.bf, nullptr, x, bias, residual, y, ntok, W.rows, W.cols);
+        return;
+    }
     int most = SHM_LIMIT / (W.cols * (int)sizeof(float));
     for (int t = 0; t < ntok;) {
         int left = ntok - t, k = 1;
-        while (k * 2 <= left && k * 2 <= most && k * 2 <= MAXT) k *= 2;
+        while (k * 2 <= left && k * 2 <= most && k * 2 <= GEMV_GROUP) k *= 2;
         const float* xr = x + (size_t)t * W.cols;
         const float* rr = residual ? residual + (size_t)t * W.rows : nullptr;
         float* yr = y + (size_t)t * W.rows;
@@ -564,9 +624,15 @@ int ts_generate(void* h, const int* prompt, int n_prompt, int max_new, int eos, 
     return n;
 }
 
-// Prompt tokens per pass, 1..16 (1 = one at a time, for comparison).
+// Prompt through the tiled matrix multiply (1, default) or the grouped matrix-vector kernel (0), for comparison.
+int ts_set_gemm(void* h, int on) {
+    ((Model*)h)->gemm = on != 0;
+    return 0;
+}
+
+// Prompt tokens per pass, 1..128 (1 = one at a time, for comparison).
 int ts_set_chunk(void* h, int n) {
-    if (n < 1 || n > MAXT) return g_error = "chunk must be 1..16", -1;
+    if (n < 1 || n > MAXT) return g_error = "chunk must be 1..128", -1;
     ((Model*)h)->chunk = n;
     return 0;
 }

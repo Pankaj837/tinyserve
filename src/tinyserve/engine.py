@@ -50,8 +50,12 @@ class Engine:
         return list(out[:n]), t[0], t[1]
 
     def set_chunk(self, n: int):
-        """Prompt tokens per pass (1..16)."""
+        """Prompt tokens per pass (1..128)."""
         self._check(self.lib.ts_set_chunk(ctypes.c_void_p(self.h), n))
+
+    def set_gemm(self, on: bool):
+        """Prompt through the tiled matrix multiply (default) or the grouped matrix-vector kernel."""
+        self._check(self.lib.ts_set_gemm(ctypes.c_void_p(self.h), int(on)))
 
     def close(self):
         if self.h:
