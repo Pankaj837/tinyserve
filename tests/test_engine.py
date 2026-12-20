@@ -94,3 +94,42 @@ def test_split_decode_attention_matches_one_block_per_head(engine, greedy):
         out[on] = logits
     engine.set_split_decode(True)
     assert np.abs(out[True] - out[False]).max() < 1e-3
+
+
+@pytest.mark.parametrize("bad", [[151936], [-1], [2**40], [5, 151936]])
+def test_rejects_token_ids_outside_the_vocabulary(engine, bad):
+    with pytest.raises(ValueError, match="vocabulary"):
+        engine.generate(bad, 3)
+
+
+def test_clear_errors_for_bad_arguments(engine):
+    with pytest.raises(RuntimeError, match="empty"):
+        engine.generate([], 3)
+    with pytest.raises(ValueError, match="max_new"):
+        engine.generate([5], -1)
+    with pytest.raises(ValueError, match="prompt kernel"):
+        engine.set_prompt_kernel("nope")
+    with pytest.raises(RuntimeError, match="vocabulary"):
+        engine.forward(151936, 0)
+    assert engine.generate([5], 0)[0] == []
+
+
+def test_use_after_close_raises_instead_of_crashing():
+    e = Engine(OUT, max_seq=64)
+    e.close()
+    e.close()  # closing twice is fine
+    with pytest.raises(RuntimeError, match="closed"):
+        e.generate([5], 3)
+    with pytest.raises(RuntimeError, match="closed"):
+        e.forward(5, 0)
+
+
+def test_failed_load_gives_its_memory_back():
+    import torch
+    free0 = torch.cuda.mem_get_info()[0]
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match="out of memory"):
+            Engine(OUT, max_seq=10**7)  # the KV cache alone would need ~350 GB
+    assert free0 - torch.cuda.mem_get_info()[0] < 64 * 2**20
+    with pytest.raises(RuntimeError, match="max_seq"):
+        Engine(OUT, max_seq=0)

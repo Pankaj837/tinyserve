@@ -28,6 +28,11 @@ class Engine:
             raise RuntimeError(self.lib.ts_error().decode())
         self.max_seq = max_seq
 
+    def _handle(self):
+        if not self.h:
+            raise RuntimeError("engine is closed")
+        return self.h
+
     def _check(self, rc):
         if rc < 0:
             raise RuntimeError(self.lib.ts_error().decode())
@@ -38,32 +43,39 @@ class Engine:
         stream after every layer (L, D)."""
         logits = np.empty(V, np.float32)
         lay = np.empty((L, D), np.float32) if layers else None
-        self._check(self.lib.ts_forward(self.h, token, pos, logits.ctypes.data,
+        self._check(self.lib.ts_forward(self._handle(), token, pos, logits.ctypes.data,
                                         lay.ctypes.data if layers else None))
         return (logits, lay) if layers else logits
 
     def generate(self, prompt_ids, max_new: int = 64, eos=EOS, graph: bool = True):
         """Greedy decoding. Returns (new token ids, prompt ms, decode ms)."""
+        h = self._handle()
+        if max_new < 0:
+            raise ValueError("max_new must be 0 or more")
+        if any(not 0 <= int(i) < V for i in prompt_ids):  # ctypes would silently wrap ids beyond 32 bits
+            raise ValueError("token id outside the vocabulary")
         p = (ctypes.c_int * len(prompt_ids))(*prompt_ids)
-        out = (ctypes.c_int * max_new)()
+        out = (ctypes.c_int * max(max_new, 1))()
         t = (ctypes.c_float * 2)()
-        n = self._check(self.lib.ts_generate(self.h, p, len(prompt_ids), max_new, eos[0], eos[1], int(graph), out, t))
+        n = self._check(self.lib.ts_generate(h, p, len(prompt_ids), max_new, eos[0], eos[1], int(graph), out, t))
         return list(out[:n]), t[0], t[1]
 
     def set_chunk(self, n: int):
         """Prompt tokens per pass (1..128)."""
-        self._check(self.lib.ts_set_chunk(ctypes.c_void_p(self.h), n))
+        self._check(self.lib.ts_set_chunk(ctypes.c_void_p(self._handle()), n))
 
     def set_prompt_kernel(self, name: str):
         """Kernel for the prompt: "tensor" (default), "tensor-bf16", "tiled" or "matvec"."""
-        self._check(self.lib.ts_set_prompt_kernel(ctypes.c_void_p(self.h), PROMPT_KERNELS.index(name)))
+        if name not in PROMPT_KERNELS:
+            raise ValueError(f"prompt kernel must be one of {PROMPT_KERNELS}")
+        self._check(self.lib.ts_set_prompt_kernel(ctypes.c_void_p(self._handle()), PROMPT_KERNELS.index(name)))
 
     def set_split_decode(self, on: bool):
         """New-token attention split over the cache (default) or one block per head (for comparison)."""
-        self._check(self.lib.ts_set_split_decode(ctypes.c_void_p(self.h), int(on)))
+        self._check(self.lib.ts_set_split_decode(ctypes.c_void_p(self._handle()), int(on)))
 
     def close(self):
-        if self.h:
+        if getattr(self, "h", None):
             self.lib.ts_free(self.h)
             self.h = None
 

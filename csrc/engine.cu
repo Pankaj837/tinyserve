@@ -584,10 +584,11 @@ struct Model {
     int prompt_kernel = 2;
     bool split_decode = true;  // new-token attention split over the cache (false: one block per head, for comparison)
     float* att_part = nullptr;  // partial results of the split attention
-    float *x, *xn, *qkv, *att, *gu, *act, *logits, *kc, *vc, *cos_t, *sin_t;
-    int *tok, *pos;
+    float *x = nullptr, *xn = nullptr, *qkv = nullptr, *att = nullptr, *gu = nullptr, *act = nullptr, *logits = nullptr,
+          *kc = nullptr, *vc = nullptr, *cos_t = nullptr, *sin_t = nullptr;
+    int *tok = nullptr, *pos = nullptr;
     __nv_bfloat16* xsplit = nullptr;  // prompt activations split into bf16 hi and lo, for the tensor-core kernel
-    cudaStream_t stream;
+    cudaStream_t stream = nullptr;
     cudaGraph_t graph = nullptr;
     cudaGraphExec_t graph_exec = nullptr;
 };
@@ -722,6 +723,7 @@ int quantize(Model& m, Mat& W) {  // bf16 -> int8 with a symmetric per-row scale
 }
 
 int load(Model& m, const char* path, int max_seq, bool int8) {
+    if (max_seq < 1) return g_error = "max_seq must be at least 1", -1;
     FILE* f = std::fopen(path, "rb");
     if (!f) return g_error = std::string("cannot open ") + path, -1;
     std::vector<char> header(HEADER_BYTES);
@@ -830,13 +832,17 @@ struct Events {
 
 // ---- C API ----
 extern "C" {
+void ts_free(void* h);
+
 
 const char* ts_error() { return g_error.c_str(); }
 
 void* ts_load(const char* path, int max_seq, int int8) {
     Model* m = new Model();
     if (load(*m, path, max_seq, int8 != 0)) {
-        delete m;
+        std::string err = g_error;
+        ts_free(m);  // frees whatever GPU memory was taken before the failure
+        g_error = err;
         return nullptr;
     }
     return m;
@@ -844,8 +850,10 @@ void* ts_load(const char* path, int max_seq, int int8) {
 
 // One step at an explicit position (no CUDA graph). logits_out: V floats or null; layers_out: L*D floats or null.
 int ts_forward(void* h, int token, int pos, float* logits_out, float* layers_out) {
+    if (!h) return g_error = "engine is not loaded", -1;
     Model& m = *(Model*)h;
     if (pos < 0 || pos >= m.max_seq) return g_error = "position outside the cache", -1;
+    if (token < 0 || token >= V) return g_error = "token id outside the vocabulary", -1;
     CK(cudaMemcpyAsync(m.tok, &token, sizeof(int), cudaMemcpyHostToDevice, m.stream));
     CK(cudaMemcpyAsync(m.pos, &pos, sizeof(int), cudaMemcpyHostToDevice, m.stream));
     if (step(m, 1, layers_out)) return -1;
@@ -854,13 +862,18 @@ int ts_forward(void* h, int token, int pos, float* logits_out, float* layers_out
     return 0;
 }
 
-// Greedy generation; stops after eos or eos2. Prompt tokens go through one at a time; each new token is the argmax. With use_graph, the
+// Greedy generation; stops after eos or eos2. The prompt goes through `chunk` tokens per pass; each new token is the argmax. With use_graph, the
 // whole decode step (all kernels + argmax) is recorded once as a CUDA graph and replayed.
 // timings_ms[0] = prompt time, timings_ms[1] = time for the new tokens. Returns the number of new tokens.
 int ts_generate(void* h, const int* prompt, int n_prompt, int max_new, int eos, int eos2, int use_graph, int* out,
                 float* timings_ms) {
+    if (!h) return g_error = "engine is not loaded", -1;
     Model& m = *(Model*)h;
-    if (n_prompt < 1 || n_prompt + max_new > m.max_seq) return g_error = "prompt + new tokens exceed the cache", -1;
+    if (n_prompt < 1) return g_error = "the prompt is empty", -1;
+    if (max_new < 0) return g_error = "max_new must be 0 or more", -1;
+    if (n_prompt + max_new > m.max_seq) return g_error = "prompt + new tokens exceed the cache", -1;
+    for (int i = 0; i < n_prompt; ++i)  // an id past the vocabulary would read outside the embedding table
+        if (prompt[i] < 0 || prompt[i] >= V) return g_error = "token id outside the vocabulary", -1;
     Events ev;  // destroyed on every return path
     cudaEvent_t &e0 = ev.e[0], &e1 = ev.e[1], &e2 = ev.e[2];
     for (cudaEvent_t& e : ev.e) CK(cudaEventCreate(&e));
@@ -943,7 +956,7 @@ void ts_free(void* h) {
                     (void*)m->logits, (void*)m->kc, (void*)m->vc, (void*)m->cos_t, (void*)m->sin_t, (void*)m->tok,
                     (void*)m->pos, m->weights})
         cudaFree(p);
-    cudaStreamDestroy(m->stream);
+    if (m->stream) cudaStreamDestroy(m->stream);
     delete m;
 }
 }
