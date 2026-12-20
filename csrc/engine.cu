@@ -1,10 +1,12 @@
 // TinyServe: a small inference engine for Qwen2.5-0.5B-Instruct, written from scratch in C++/CUDA.
 //
 // Weights stay bf16 on the GPU (optionally int8 with one scale per output row); activations and the KV cache are fp32.
-// Batch 1: the prompt goes through up to MAXT tokens at a time with a tiled matrix-multiply kernel, then one new token
-// per step with a matrix-vector kernel. The C API at the bottom is called from Python through ctypes.
+// Batch 1: the prompt goes through up to MAXT tokens at a time (tensor-core matrix multiply, tiled attention), then one
+// new token per step (matrix-vector kernels, optionally replayed as a CUDA graph). The C API at the bottom is called from Python through ctypes.
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
+#include <cuda_pipeline.h>
+#include <mma.h>
 
 #include <cmath>
 #include <cstdint>
@@ -205,6 +207,113 @@ __global__ void gemm_kernel(const void* __restrict__ W, const float* __restrict_
         }
 }
 
+// Same product on the tensor cores (bf16 inputs, fp32 sums). Activations are fp32, so split_kernel first turns each
+// one into two bf16 numbers, hi = bf16(x) and lo = bf16(x - hi), and W.x = W.hi + W.lo: about 16 bits of the activation
+// are kept, close to fp32 accuracy, for twice the tensor-core work. SPLIT = 1 uses only hi (faster, less accurate).
+// int8 weights are exact in bf16. Block tile 64 tokens x 128 outputs x 32 inputs, 8 warps of 32 x 32 (2 x 2 fragments
+// of 16 x 16); tiles are double-buffered, the next one copied in (cp.async) while the current one is multiplied.
+__global__ void split_kernel(const float* x, __nv_bfloat16* hi, __nv_bfloat16* lo, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    __nv_bfloat16 h = __float2bfloat16(x[i]);
+    hi[i] = h;
+    lo[i] = __float2bfloat16(x[i] - __bfloat162float(h));
+}
+
+constexpr int TC_BM = 64, TC_BN = 128, TC_BK = 32, TC_LD = TC_BK + 8;  // +8 bf16 padding against bank conflicts
+template <bool INT8, int SPLIT>
+__global__ void __launch_bounds__(256) tc_gemm_kernel(const void* __restrict__ W, const float* __restrict__ scale,
+                                                      const __nv_bfloat16* __restrict__ Xhi,
+                                                      const __nv_bfloat16* __restrict__ Xlo,
+                                                      const __nv_bfloat16* __restrict__ bias, const float* residual,
+                                                      float* Y, int M, int N, int K) {
+    using namespace nvcuda;
+    constexpr int BM = TC_BM, BN = TC_BN, BK = TC_BK, LD = TC_LD, STAGE = (SPLIT * TC_BM + TC_BN) * TC_LD;
+    __shared__ __align__(128) __nv_bfloat16 sm[2 * STAGE];  // two stages of [A hi | A lo | B]; reused for output
+    int tid = threadIdx.x, warp = tid / 32, lane = tid % 32;
+    int wm = warp / 4, wn = warp % 4;  // warp's 32 x 32 piece of the 64 x 128 tile
+    int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
+    auto load = [&](int stage, int k0) {
+        __nv_bfloat16* As = sm + stage * STAGE;
+        __nv_bfloat16* Bs = As + SPLIT * BM * LD;
+        {  // activations: 64 rows x 32 = 256 groups of 8 bf16 per part, one per thread (rows past M are never stored)
+            int m = tid / 4, k = (tid % 4) * 8;
+            size_t off = (size_t)min(m0 + m, M - 1) * K + k0 + k;
+            __pipeline_memcpy_async(As + m * LD + k, Xhi + off, 16);
+            if (SPLIT == 2) __pipeline_memcpy_async(As + BM * LD + m * LD + k, Xlo + off, 16);
+        }
+#pragma unroll
+        for (int it = 0; it < 2; ++it) {  // weights: 128 rows x 32 = 512 groups of 8, two per thread
+            int i = tid + it * 256, n = i / 4, k = (i % 4) * 8;
+            size_t off = (size_t)min(n0 + n, N - 1) * K + k0 + k;
+            __nv_bfloat16* dst = Bs + n * LD + k;
+            if constexpr (INT8) {
+                int2 pk = __ldg(reinterpret_cast<const int2*>(static_cast<const int8_t*>(W) + off));
+                const int8_t* q = reinterpret_cast<const int8_t*>(&pk);
+                __align__(16) __nv_bfloat16 v[8];
+#pragma unroll
+                for (int e = 0; e < 8; ++e) v[e] = __float2bfloat16((float)q[e]);
+                *reinterpret_cast<uint4*>(dst) = *reinterpret_cast<const uint4*>(v);
+            } else {
+                __pipeline_memcpy_async(dst, static_cast<const __nv_bfloat16*>(W) + off, 16);
+            }
+        }
+        __pipeline_commit();
+    };
+    wmma::fragment<wmma::accumulator, 16, 16, 16, float> acc[2][2];
+#pragma unroll
+    for (int i = 0; i < 2; ++i)
+#pragma unroll
+        for (int j = 0; j < 2; ++j) wmma::fill_fragment(acc[i][j], 0.f);
+    int steps = K / BK;
+    load(0, 0);
+    for (int s = 0; s < steps; ++s) {
+        if (s + 1 < steps) {
+            load((s + 1) % 2, (s + 1) * BK);
+            __pipeline_wait_prior(1);
+        } else {
+            __pipeline_wait_prior(0);
+        }
+        __syncthreads();
+        const __nv_bfloat16* As = sm + (s % 2) * STAGE;
+        const __nv_bfloat16* Bs = As + SPLIT * BM * LD;
+#pragma unroll
+        for (int kk = 0; kk < BK; kk += 16) {
+            wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::col_major> b[2];
+#pragma unroll
+            for (int j = 0; j < 2; ++j) wmma::load_matrix_sync(b[j], Bs + (wn * 32 + j * 16) * LD + kk, LD);
+#pragma unroll
+            for (int p = 0; p < SPLIT; ++p)
+#pragma unroll
+                for (int i = 0; i < 2; ++i) {
+                    wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> a;
+                    wmma::load_matrix_sync(a, As + p * BM * LD + (wm * 32 + i * 16) * LD + kk, LD);
+#pragma unroll
+                    for (int j = 0; j < 2; ++j) wmma::mma_sync(acc[i][j], a, b[j], acc[i][j]);
+                }
+        }
+        __syncthreads();  // this stage is overwritten by the load two steps later (or by the output below)
+    }
+    float* Cs = reinterpret_cast<float*>(sm) + warp * 256;  // 8 warps x 16 x 16 fp32 = 8 KB, fits in stage 0
+#pragma unroll
+    for (int i = 0; i < 2; ++i)
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {  // through shared memory so the bias, scale and residual can be added per element
+            wmma::store_matrix_sync(Cs, acc[i][j], 16, wmma::mem_row_major);
+            __syncwarp();
+            for (int e = lane; e < 256; e += 32) {
+                int m = m0 + wm * 32 + i * 16 + e / 16, n = n0 + wn * 32 + j * 16 + e % 16;
+                if (m >= M || n >= N) continue;
+                float v = Cs[e];
+                if (INT8) v *= scale[n];
+                if (bias) v += __bfloat162float(bias[n]);
+                if (residual) v += residual[(size_t)m * N + n];
+                Y[(size_t)m * N + n] = v;
+            }
+            __syncwarp();
+        }
+}
+
 // Rotary position embedding (rotate-half form) on q and k, then copy k and v into the cache.
 __global__ void rope_store_kernel(float* qkv, const float* cos_t, const float* sin_t, const int* pos_p, float* kc,
                                   float* vc) {  // one block per token
@@ -223,6 +332,73 @@ __global__ void rope_store_kernel(float* qkv, const float* cos_t, const float* s
     for (int j = threadIdx.x; j < KVH * HD; j += blockDim.x) {
         kc[(size_t)pos * KVH * HD + j] = qkv[D + j];
         vc[(size_t)pos * KVH * HD + j] = qkv[D + KVH * HD + j];
+    }
+}
+
+// Causal attention for the prompt: one block per (KV head, 8 prompt tokens), so the 7 query heads that share a KV head
+// and 8 neighbouring tokens (56 query rows) read each cached key and value once, in tiles of 32 through shared memory,
+// with a running softmax (the maximum and the sum are updated per tile). 4 threads per query row; each owns 8 of the
+// tile's scores and 16 of the 64 output dimensions. All fp32.
+constexpr int PA_T = 8, PA_ROWS = PA_T * (H / KVH), PA_KT = 32, PA_THREADS = PA_ROWS * 4;
+__global__ void __launch_bounds__(PA_THREADS) prompt_attention_kernel(const float* qkv, const float* kc, const float* vc,
+                                                                      const int* pos_p, float* out, int ntok) {
+    __shared__ float Q[PA_ROWS][HD + 1];
+    __shared__ float Ks[PA_KT][HD + 1];
+    __shared__ float Vs[PA_KT][HD];
+    __shared__ float P[PA_ROWS][PA_KT + 1];
+    int kvh = blockIdx.x, t0 = blockIdx.y * PA_T, tid = threadIdx.x;
+    int r = tid / 4, sub = tid % 4;
+    int t = t0 + r / (H / KVH), hq = kvh * (H / KVH) + r % (H / KVH);
+    int base = *pos_p, last = base + min(t0 + PA_T, ntok) - 1;  // last key any row of this block needs
+    int pos = base + min(t, ntok - 1);
+    for (int i = tid; i < PA_ROWS * HD; i += PA_THREADS) {
+        int rr = i / HD, d = i % HD, tt = min(t0 + rr / (H / KVH), ntok - 1), hh = kvh * (H / KVH) + rr % (H / KVH);
+        Q[rr][d] = qkv[(size_t)tt * QKV + hh * HD + d] * 0.125f;  // 1 / sqrt(HD)
+    }
+    float acc[HD / 4] = {}, mx = -INFINITY, l = 0.f;
+    for (int k0 = 0; k0 <= last; k0 += PA_KT) {
+        __syncthreads();
+        for (int i = tid; i < PA_KT * HD; i += PA_THREADS) {
+            int j = i / HD, d = i % HD, kp = min(k0 + j, last);
+            Ks[j][d] = kc[(size_t)kp * KVH * HD + kvh * HD + d];
+            Vs[j][d] = vc[(size_t)kp * KVH * HD + kvh * HD + d];
+        }
+        __syncthreads();
+        float sc[PA_KT / 4], tmax = -INFINITY;
+#pragma unroll
+        for (int jj = 0; jj < PA_KT / 4; ++jj) {
+            int j = sub * (PA_KT / 4) + jj;
+            float v = 0.f;
+#pragma unroll 16
+            for (int d = 0; d < HD; ++d) v += Q[r][d] * Ks[j][d];
+            sc[jj] = k0 + j <= pos ? v : -INFINITY;
+            tmax = fmaxf(tmax, sc[jj]);
+        }
+        tmax = fmaxf(tmax, __shfl_xor_sync(0xffffffff, tmax, 1));
+        tmax = fmaxf(tmax, __shfl_xor_sync(0xffffffff, tmax, 2));
+        float mnew = fmaxf(mx, tmax), corr = expf(mx - mnew), psum = 0.f;  // key 0 is always visible, so mnew is finite
+#pragma unroll
+        for (int jj = 0; jj < PA_KT / 4; ++jj) {
+            float e = expf(sc[jj] - mnew);
+            P[r][sub * (PA_KT / 4) + jj] = e;
+            psum += e;
+        }
+        psum += __shfl_xor_sync(0xffffffff, psum, 1);
+        psum += __shfl_xor_sync(0xffffffff, psum, 2);
+        l = l * corr + psum;
+        mx = mnew;
+        __syncwarp();
+#pragma unroll
+        for (int i = 0; i < HD / 4; ++i) acc[i] *= corr;
+        for (int j = 0; j < PA_KT; ++j) {
+            float pj = P[r][j];
+#pragma unroll
+            for (int i = 0; i < HD / 4; ++i) acc[i] += pj * Vs[j][sub + 4 * i];
+        }
+    }
+    if (t < ntok) {
+#pragma unroll
+        for (int i = 0; i < HD / 4; ++i) out[(size_t)t * D + hq * HD + sub + 4 * i] = acc[i] / l;
     }
 }
 
@@ -327,9 +503,11 @@ struct Model {
     int max_seq = 0;
     bool int8 = false;
     int chunk = MAXT;  // prompt tokens per pass (1 = one at a time)
-    bool gemm = true;  // prompt through the tiled matrix multiply (false: grouped matrix-vector, for comparison)
+    // prompt kernel: 0 grouped matrix-vector, 1 tiled fp32, 2 tensor cores with split activations, 3 tensor cores bf16
+    int prompt_kernel = 2;
     float *x, *xn, *qkv, *att, *gu, *act, *logits, *kc, *vc, *cos_t, *sin_t;
     int *tok, *pos;
+    __nv_bfloat16* xsplit = nullptr;  // prompt activations split into bf16 hi and lo, for the tensor-core kernel
     cudaStream_t stream;
     cudaGraph_t graph = nullptr;
     cudaGraphExec_t graph_exec = nullptr;
@@ -347,7 +525,22 @@ void gemv_t(Model& m, const Mat& W, const float* x, const __nv_bfloat16* bias, c
 
 // y = x W^T for ntok tokens, in groups as large as shared memory allows (16 for 896 inputs, 4 for 4864).
 void gemv(Model& m, const Mat& W, const float* x, const __nv_bfloat16* bias, const float* residual, float* y, int ntok) {
-    if (ntok > 1 && m.gemm) {
+    if (ntok > 1 && m.prompt_kernel >= 2 && W.cols % 32 == 0) {
+        dim3 grid((W.rows + 127) / 128, (ntok + 63) / 64);
+        const void* w = W.q ? (const void*)W.q : (const void*)W.bf;
+        int n = ntok * W.cols;
+        __nv_bfloat16 *hi = m.xsplit, *lo = m.xsplit + MAXT * FF;
+        split_kernel<<<(n + 255) / 256, 256, 0, m.stream>>>(x, hi, lo, n);
+        if (m.prompt_kernel == 2) {
+            if (W.q) tc_gemm_kernel<true, 2><<<grid, 256, 0, m.stream>>>(w, W.scale, hi, lo, bias, residual, y, ntok, W.rows, W.cols);
+            else tc_gemm_kernel<false, 2><<<grid, 256, 0, m.stream>>>(w, nullptr, hi, lo, bias, residual, y, ntok, W.rows, W.cols);
+        } else {
+            if (W.q) tc_gemm_kernel<true, 1><<<grid, 256, 0, m.stream>>>(w, W.scale, hi, lo, bias, residual, y, ntok, W.rows, W.cols);
+            else tc_gemm_kernel<false, 1><<<grid, 256, 0, m.stream>>>(w, nullptr, hi, lo, bias, residual, y, ntok, W.rows, W.cols);
+        }
+        return;
+    }
+    if (ntok > 1 && m.prompt_kernel >= 1) {
         dim3 grid((W.rows + 63) / 64, (ntok + 63) / 64);
         if (W.q)
             gemm_kernel<true><<<grid, 256, 0, m.stream>>>(W.q, W.scale, x, bias, residual, y, ntok, W.rows, W.cols);
@@ -393,8 +586,12 @@ int step(Model& m, int ntok, float* layers_out) {
         gemv(m, ly.qkv, m.xn, ly.qkv_bias, nullptr, m.qkv, ntok);
         rope_store_kernel<<<ntok, (H + KVH) * HD / 2, 0, s>>>(m.qkv, m.cos_t, m.sin_t, m.pos, m.kc + l * kv_layer,
                                                               m.vc + l * kv_layer);
-        attention_kernel<<<dim3(H, ntok), 256, att_shm, s>>>(m.qkv, m.kc + l * kv_layer, m.vc + l * kv_layer, m.pos,
-                                                             m.att);
+        if (ntok > 1 && m.prompt_kernel >= 2)
+            prompt_attention_kernel<<<dim3(KVH, (ntok + PA_T - 1) / PA_T), PA_THREADS, 0, s>>>(
+                m.qkv, m.kc + l * kv_layer, m.vc + l * kv_layer, m.pos, m.att, ntok);
+        else
+            attention_kernel<<<dim3(H, ntok), 256, att_shm, s>>>(m.qkv, m.kc + l * kv_layer, m.vc + l * kv_layer,
+                                                                 m.pos, m.att);
         gemv(m, ly.o, m.att, nullptr, m.x, m.x, ntok);
         rmsnorm_kernel<<<ntok, 256, 0, s>>>(m.x, ly.mlp_norm, m.xn);
         gemv(m, ly.gate_up, m.xn, nullptr, nullptr, m.gu, ntok);
@@ -513,6 +710,8 @@ int load(Model& m, const char* path, int max_seq, bool int8) {
     CK(cudaMalloc(&m.kc, kv));
     CK(cudaMalloc(&m.vc, kv));
     CK(cudaMalloc(&m.tok, MAXT * sizeof(int)));
+    CK(cudaMalloc(&m.xsplit, 2 * (size_t)MAXT * FF * sizeof(__nv_bfloat16)));
+    m.extra.push_back(m.xsplit);
     CK(cudaMalloc(&m.pos, sizeof(int)));
     // rotary tables, computed like the reference: fp32 inverse frequencies times fp32 position
     std::vector<float> c((size_t)max_seq * HD / 2), s(c.size());
@@ -624,9 +823,11 @@ int ts_generate(void* h, const int* prompt, int n_prompt, int max_new, int eos, 
     return n;
 }
 
-// Prompt through the tiled matrix multiply (1, default) or the grouped matrix-vector kernel (0), for comparison.
-int ts_set_gemm(void* h, int on) {
-    ((Model*)h)->gemm = on != 0;
+// Kernel for the prompt: 0 grouped matrix-vector, 1 tiled fp32, 2 tensor cores with split activations (default),
+// 3 tensor cores with bf16 activations. 0, 1 and 3 are kept for comparison.
+int ts_set_prompt_kernel(void* h, int k) {
+    if (k < 0 || k > 3) return g_error = "prompt kernel must be 0..3", -1;
+    ((Model*)h)->prompt_kernel = k;
     return 0;
 }
 

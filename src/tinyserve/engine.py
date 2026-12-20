@@ -8,6 +8,7 @@ from src.tinyserve.export import OUT, ROOT
 
 LIB = ROOT / "build" / "libtinyserve.so"
 D, L, V = 896, 24, 151936
+PROMPT_KERNELS = ("matvec", "tiled", "tensor", "tensor-bf16")  # order matches ts_set_prompt_kernel
 EOS = (151645, 151643)             # <|im_end|>, <|endoftext|>
 
 
@@ -53,9 +54,9 @@ class Engine:
         """Prompt tokens per pass (1..128)."""
         self._check(self.lib.ts_set_chunk(ctypes.c_void_p(self.h), n))
 
-    def set_gemm(self, on: bool):
-        """Prompt through the tiled matrix multiply (default) or the grouped matrix-vector kernel."""
-        self._check(self.lib.ts_set_gemm(ctypes.c_void_p(self.h), int(on)))
+    def set_prompt_kernel(self, name: str):
+        """Kernel for the prompt: "tensor" (default), "tensor-bf16", "tiled" or "matvec"."""
+        self._check(self.lib.ts_set_prompt_kernel(ctypes.c_void_p(self.h), PROMPT_KERNELS.index(name)))
 
     def close(self):
         if self.h:

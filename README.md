@@ -22,7 +22,7 @@ Full tables: [RESULTS.md](RESULTS.md).
 | Part | File |
 |---|---|
 | Weight converter: Hugging Face safetensors -> one flat file; q/k/v and gate/up matrices fused | `src/tinyserve/export.py` |
-| The engine: 9 CUDA kernels, KV cache, CUDA graph, C API | `csrc/engine.cu` |
+| The engine: 12 CUDA kernels, KV cache, CUDA graph, C API | `csrc/engine.cu` |
 | Python wrapper (ctypes) | `src/tinyserve/engine.py` |
 | Reference outputs from transformers | `src/tinyserve/reference.py` |
 | Tests: every layer, greedy tokens, prompt grouping, CUDA graph, file format, claims | `tests/` |
@@ -43,8 +43,9 @@ argmax.
   main kernel is a matrix-vector product where each warp owns one output row and reads it with 16-byte loads, and
   the activations sit in shared memory. Activations and the KV cache are kept in fp32 so the result matches the
   fp32 reference closely.
-- **Prompt in groups**: the prompt goes through up to 16 tokens at a time, so each weight is read once per group
-  instead of once per token.
+- **Prompt on the tensor cores**: up to 128 prompt tokens go through a `wmma` matrix multiply (64 x 128 tiles,
+  double-buffered with `cp.async`). fp32 activations are split into two bf16 parts so accuracy stays close to fp32;
+  prompt attention reads each cached key once per 8 tokens and 7 heads, with a running softmax.
 - **CUDA graph**: the ~220 kernel launches of one decode step (plus argmax) are recorded once and replayed, which
   removes the CPU launch cost; the next token never leaves the GPU until it is read back.
 - **int8 weights** (optional): each weight row is stored as int8 with one fp32 scale, halving the bytes read per
@@ -73,8 +74,9 @@ print(tok.decode(out))
 
 - Batch 1 and greedy decoding only; no sampling, no serving of many users at once.
 - One model shape (Qwen2.5-0.5B) is built in; other models need code changes.
-- The prompt goes through a tiled fp32 matrix-multiply kernel, not tensor cores, so prompt processing is not
-  as fast as a production engine's (numbers in RESULTS.md); the token-by-token part is where TinyServe is fastest.
+- Long prompts are processed on the tensor cores with a simple `wmma` kernel at about half of the GPU's peak, so
+  they are not as fast as in a production engine (numbers in RESULTS.md); the token-by-token part is where TinyServe
+  is fastest.
 - Measured on one laptop GPU; numbers on other GPUs will differ.
 
 ## Credits

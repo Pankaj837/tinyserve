@@ -45,17 +45,17 @@ def test_greedy_tokens_match_fp32_reference(engine, greedy):
 
 
 @pytest.mark.parametrize("chunk", [1, 3, 16, 128])
-@pytest.mark.parametrize("gemm", [True, False])
-def test_prompt_in_groups_gives_same_tokens(engine, greedy, chunk, gemm):
+@pytest.mark.parametrize("kernel", ["tensor", "tiled", "matvec"])
+def test_prompt_in_groups_gives_same_tokens(engine, greedy, chunk, kernel):
     engine.set_chunk(chunk)
-    engine.set_gemm(gemm)
+    engine.set_prompt_kernel(kernel)
     try:
         for x in greedy["fp32"][:3]:
             out, _, _ = engine.generate(x["prompt_ids"], 24)
             assert out == x["new_ids"][:24]
     finally:
         engine.set_chunk(128)
-        engine.set_gemm(True)
+        engine.set_prompt_kernel("tensor")
 
 
 def test_matrix_multiply_prompt_matches_matrix_vector_logits(engine, greedy):

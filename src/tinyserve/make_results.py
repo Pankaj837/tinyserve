@@ -21,20 +21,24 @@ def long_prompt_section(sp: dict) -> str:
     if not lp:
         return ""
     n = sp["long_prompt_tokens"]
-    mm, mv, hf = (lp["TinyServe, tiled matrix multiply"], lp["TinyServe, grouped matrix-vector"],
-                  lp["transformers, bf16 (eager)"])
+    best = lp["TinyServe, tensor cores (split activations)"]
+    old = lp["TinyServe, grouped matrix-vector"]
+    hf = lp["transformers, bf16 (eager)"]
     rows = "\n".join(f"| {k} | {v:.0f} ms |" for k, v in lp.items())
-    verdict = (f"TinyServe is {hf / mm:.1f}x faster than transformers here" if mm < hf
-               else f"transformers is still {mm / hf:.1f}x faster here")
+    verdict = (f"{hf / best:.1f}x faster than transformers" if best < hf
+               else f"transformers is still {best / hf:.1f}x faster")
     return f"""**Prompt processing ({n}-token prompt, time to the first new token):**
 
 | Setup | First token |
 |---|---|
 {rows}
 
-The prompt runs through a tiled fp32 matrix-multiply kernel (64 x 64 tiles), {mv / mm:.1f}x faster than the
-matrix-vector kernel used before; {verdict}. transformers uses tensor cores (bf16) for the prompt and TinyServe does
-not yet, so that is the next step for long prompts.
+The default prompt path multiplies on the tensor cores. Activations are fp32, so each is split into two bf16 numbers
+(high and low part) and both are multiplied, which keeps close to fp32 accuracy (same greedy tokens as fp32 in the
+tests) for twice the tensor-core work; "bf16 activations" drops the low part. Attention for the prompt reads each cached
+key once per 8 tokens and 7 heads, with a running softmax. Together: {old / best:.1f}x faster than the matrix-vector
+path; {verdict} ({best:.0f} vs {hf:.0f} ms). Further speed would need hand-written `mma` instructions and deeper
+pipelining (the `wmma` kernel reaches about half of the GPU's tensor-core peak).
 """
 
 

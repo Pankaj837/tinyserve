@@ -82,8 +82,11 @@ def long_prompt_ms(tok):
     ids = tok(text).input_ids[:LONG]
     out = {}
     e = Engine(OUT, max_seq=1024)
-    for name, gemm in (("TinyServe, tiled matrix multiply", True), ("TinyServe, grouped matrix-vector", False)):
-        e.set_gemm(gemm)
+    for name, kernel in (("TinyServe, tensor cores (split activations)", "tensor"),
+                         ("TinyServe, tensor cores (bf16 activations)", "tensor-bf16"),
+                         ("TinyServe, tiled fp32 matrix multiply", "tiled"),
+                         ("TinyServe, grouped matrix-vector", "matvec")):
+        e.set_prompt_kernel(kernel)
         e.generate(ids, 1)
         out[name] = round(statistics.median([e.generate(ids, 1)[1] for _ in range(REPEATS)]), 1)
     e.close()
