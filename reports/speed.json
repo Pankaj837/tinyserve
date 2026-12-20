@@ -6,27 +6,27 @@
  "mean_prompt_tokens": 38.0,
  "setups": {
   "transformers, bf16 (eager)": {
-   "decode_tokens_per_s": 16.4,
-   "time_to_first_token_ms": 67.0
+   "decode_tokens_per_s": 32.0,
+   "time_to_first_token_ms": 31.2
   },
   "TinyServe, bf16 weights": {
-   "decode_tokens_per_s": 128.6,
-   "time_to_first_token_ms": 17.4
+   "decode_tokens_per_s": 134.7,
+   "time_to_first_token_ms": 17.0
   },
   "TinyServe, bf16 weights + CUDA graph": {
-   "decode_tokens_per_s": 137.8,
-   "time_to_first_token_ms": 18.0
+   "decode_tokens_per_s": 141.5,
+   "time_to_first_token_ms": 17.2
   },
   "TinyServe, int8 weights + CUDA graph": {
-   "decode_tokens_per_s": 223.9,
-   "time_to_first_token_ms": 20.0
+   "decode_tokens_per_s": 240.1,
+   "time_to_first_token_ms": 18.2
   },
   "transformers, bf16, static cache + torch.compile (default)": {
-   "decode_tokens_per_s": 37.8,
-   "time_to_first_token_ms": 35.7
+   "decode_tokens_per_s": 75.4,
+   "time_to_first_token_ms": 19.7
   }
  },
- "copy_bandwidth_gb_s": 155.0,
+ "copy_bandwidth_gb_s": 155.2,
  "weight_bytes_per_token": {
   "bf16": 988067328,
   "int8": 495930368
@@ -36,12 +36,16 @@
  ],
  "long_prompt_tokens": 512,
  "long_prompt_first_token_ms": {
-  "TinyServe, tensor cores (split activations)": 107.5,
-  "TinyServe, tensor cores (bf16 activations)": 86.4,
-  "TinyServe, tiled fp32 matrix multiply": 244.0,
-  "TinyServe, grouped matrix-vector": 1811.6,
-  "transformers, bf16 (eager)": 162.9
+  "TinyServe, tensor cores (split activations)": 107.1,
+  "TinyServe, tensor cores (bf16 activations)": 86.3,
+  "TinyServe, tiled fp32 matrix multiply": 248.5,
+  "TinyServe, grouped matrix-vector": 1805.5,
+  "transformers, bf16 (eager)": 83.5
  },
- "copy_bandwidth_gb_s_after": 152.5,
- "gpu_after": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 0 %, 131 MiB"
+ "long_context_decode_tokens_per_s": {
+  "split over the cache": 134.7,
+  "one block per head": 90.5
+ },
+ "copy_bandwidth_gb_s_after": 156.1,
+ "gpu_after": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 90 %, 131 MiB"
 }

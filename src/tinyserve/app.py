@@ -48,7 +48,8 @@ if st.button("Generate", type="primary"):
         a.metric("Decode speed", f"{(len(out) - 1) / (decode_ms / 1000):.0f} tokens/s")
         b.metric("Speed incl. prompt", f"{len(out) / ((prompt_ms + decode_ms) / 1000):.0f} tokens/s",
                  help="Same measure as shown for transformers, for a fair side-by-side comparison")
-        st.caption(f"{len(ids)} prompt tokens in {prompt_ms:.0f} ms; {len(out)} new tokens.")
+        st.caption(f"{len(ids)} prompt tokens in {prompt_ms:.0f} ms; {len(out)} new tokens. One run, no warm-up: TinyServe "
+                   "runs first, so it also pays the time an idle laptop GPU needs to raise its clock (up to ~0.2 s).")
     if compare:
         m = hf_model()
         with torch.no_grad():

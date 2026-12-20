@@ -48,7 +48,7 @@ EAGER = "transformers, bf16 (eager)"
 
 def history_section(hist: list) -> str:
     """Every benchmark run, because transformers' speed moves with the CPU clock while TinyServe's does not."""
-    names = list(dict.fromkeys(k for r in hist for k in r["decode_tokens_per_s"]))
+    names = [k for k in hist[0]["decode_tokens_per_s"] if all(k in r["decode_tokens_per_s"] for r in hist)]
     head = "| Run | " + " | ".join(names) + " |\n|---|" + "---|" * len(names)
     rows = "\n".join(f"| {i + 1} ({r['date']}) | " + " | ".join(
         f"{r['decode_tokens_per_s'][k]:.0f}" if k in r["decode_tokens_per_s"] else "-" for k in names) + " |"

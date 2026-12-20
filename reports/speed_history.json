@@ -32,5 +32,22 @@
   "long_prompt_first_token_ms": {
    "transformers, bf16 (eager)": 162.9
   }
+ },
+ {
+  "date": "2026-12-20",
+  "decode_tokens_per_s": {
+   "transformers, bf16 (eager)": 32.0,
+   "TinyServe, bf16 weights": 134.7,
+   "TinyServe, bf16 weights + CUDA graph": 141.5,
+   "TinyServe, int8 weights + CUDA graph": 240.1,
+   "transformers, bf16, static cache + torch.compile (default)": 75.4
+  },
+  "long_prompt_first_token_ms": {
+   "TinyServe, tensor cores (split activations)": 107.1,
+   "TinyServe, tensor cores (bf16 activations)": 86.3,
+   "TinyServe, tiled fp32 matrix multiply": 248.5,
+   "TinyServe, grouped matrix-vector": 1805.5,
+   "transformers, bf16 (eager)": 83.5
+  }
  }
 ]

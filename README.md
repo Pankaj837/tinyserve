@@ -8,12 +8,18 @@ produces the same answers.
 <!-- numbers:start -->
 | | Result (RTX 3050 laptop GPU, batch 1) |
 |---|---|
-| Decode speed, bf16 weights | **138 tokens/s** vs 33 for transformers (eager) and 74 with static cache + torch.compile (default) (their best of 3 runs) |
-| Share of the GPU's measured memory speed used (bf16) | 88% |
-| Decode speed, int8 weights | 224 tokens/s |
+| Decode speed, bf16 weights | **142 tokens/s** vs 33 for transformers (eager) and 75 with static cache + torch.compile (default) (their best of 4 runs) |
+| Share of the GPU's measured memory speed used (bf16) | 90% |
+| Decode speed, int8 weights | 240 tokens/s |
 | Matches transformers | every layer to 3e-05; same greedy tokens on all test prompts |
 | int8 perplexity change | 40.374 -> 40.252 |
 <!-- numbers:end -->
+
+![Demo: the same question answered by TinyServe and by transformers, with their speeds](assets/demo.jpg)
+
+*The demo app (`streamlit run src/tinyserve/app.py`), one run on the laptop GPU. TinyServe runs first, so its prompt
+time includes the GPU waking from idle. The two answers differ slightly because transformers here computes in bf16,
+while TinyServe keeps activations in fp32 and matches the fp32 reference exactly.*
 
 Full tables: [RESULTS.md](RESULTS.md).
 
