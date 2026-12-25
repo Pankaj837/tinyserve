@@ -11,7 +11,7 @@ produces the same answers.
 | Decode speed, bf16 weights | **142 tokens/s** vs 33 for transformers (eager) and 75 with static cache + torch.compile (default) (their best of 4 runs) |
 | Share of the GPU's measured memory speed used (bf16) | 90% |
 | Decode speed, int8 weights | 240 tokens/s |
-| Matches transformers | every layer to 3e-05; same greedy tokens on all test prompts |
+| Matches transformers | every layer to 3e-05; same greedy tokens on all 8 test prompts and on 40 of 40 new ones (up to 1,896 tokens long) |
 | int8 perplexity change | 40.374 -> 40.252 |
 <!-- numbers:end -->
 
@@ -32,6 +32,7 @@ Full tables: [RESULTS.md](RESULTS.md).
 | Python wrapper (ctypes) | `src/tinyserve/engine.py` |
 | Reference outputs from transformers | `src/tinyserve/reference.py` |
 | Tests: every layer, greedy tokens, prompt grouping, CUDA graph, file format, claims | `tests/` |
+| Second exam on 40 new prompts | `src/tinyserve/fresh.py` |
 | Speed and int8 quality measurements | `src/tinyserve/bench.py`, `src/tinyserve/quality.py` |
 | Demo: chat through the engine, compare with transformers | `src/tinyserve/app.py` (`streamlit run src/tinyserve/app.py`) |
 

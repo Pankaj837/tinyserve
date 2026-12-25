@@ -1,0 +1,365 @@
+{
+ "prompts": 40,
+ "longest_prompt_tokens": 1896,
+ "tokens_compared": 3279,
+ "engines": {
+  "transformers bf16": {
+   "prompts_identical": 15,
+   "share_of_tokens_before_first_difference": 0.4632509911558402,
+   "differences": [
+    {
+     "kind": "english",
+     "prompt_tokens": 34,
+     "same_tokens_before": 25,
+     "gap_between_two_best_scores": 0.10326576232910156
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 40,
+     "same_tokens_before": 18,
+     "gap_between_two_best_scores": 0.04017162322998047
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 39,
+     "same_tokens_before": 59,
+     "gap_between_two_best_scores": 0.14658355712890625
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 39,
+     "same_tokens_before": 76,
+     "gap_between_two_best_scores": 0.05879020690917969
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 38,
+     "same_tokens_before": 24,
+     "gap_between_two_best_scores": 0.06050300598144531
+    },
+    {
+     "kind": "code",
+     "prompt_tokens": 34,
+     "same_tokens_before": 10,
+     "gap_between_two_best_scores": 0.010690689086914062
+    },
+    {
+     "kind": "code",
+     "prompt_tokens": 43,
+     "same_tokens_before": 14,
+     "gap_between_two_best_scores": 0.027708053588867188
+    },
+    {
+     "kind": "code",
+     "prompt_tokens": 41,
+     "same_tokens_before": 78,
+     "gap_between_two_best_scores": 0.022216796875
+    },
+    {
+     "kind": "maths",
+     "prompt_tokens": 45,
+     "same_tokens_before": 32,
+     "gap_between_two_best_scores": 0.015117645263671875
+    },
+    {
+     "kind": "maths",
+     "prompt_tokens": 37,
+     "same_tokens_before": 0,
+     "gap_between_two_best_scores": 0.15775108337402344
+    },
+    {
+     "kind": "maths",
+     "prompt_tokens": 38,
+     "same_tokens_before": 74,
+     "gap_between_two_best_scores": 0.13383865356445312
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 51,
+     "same_tokens_before": 26,
+     "gap_between_two_best_scores": 0.017118453979492188
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 43,
+     "same_tokens_before": 28,
+     "gap_between_two_best_scores": 0.1994190216064453
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 40,
+     "same_tokens_before": 7,
+     "gap_between_two_best_scores": 0.027177810668945312
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 37,
+     "same_tokens_before": 43,
+     "gap_between_two_best_scores": 0.03462982177734375
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 39,
+     "same_tokens_before": 0,
+     "gap_between_two_best_scores": 0.022325515747070312
+    },
+    {
+     "kind": "odd input",
+     "prompt_tokens": 37,
+     "same_tokens_before": 13,
+     "gap_between_two_best_scores": 0.018085479736328125
+    },
+    {
+     "kind": "odd input",
+     "prompt_tokens": 30,
+     "same_tokens_before": 25,
+     "gap_between_two_best_scores": 0.03631782531738281
+    },
+    {
+     "kind": "odd input",
+     "prompt_tokens": 36,
+     "same_tokens_before": 12,
+     "gap_between_two_best_scores": 0.057445526123046875
+    },
+    {
+     "kind": "chat with several turns",
+     "prompt_tokens": 64,
+     "same_tokens_before": 3,
+     "gap_between_two_best_scores": 0.030953407287597656
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 339,
+     "same_tokens_before": 30,
+     "gap_between_two_best_scores": 0.06943702697753906
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 639,
+     "same_tokens_before": 47,
+     "gap_between_two_best_scores": 0.08866691589355469
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 1039,
+     "same_tokens_before": 17,
+     "gap_between_two_best_scores": 0.07730674743652344
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 1439,
+     "same_tokens_before": 34,
+     "gap_between_two_best_scores": 0.11287117004394531
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 1896,
+     "same_tokens_before": 48,
+     "gap_between_two_best_scores": 0.029632568359375
+    }
+   ]
+  },
+  "TinyServe bf16 weights": {
+   "prompts_identical": 40,
+   "share_of_tokens_before_first_difference": 1.0,
+   "differences": []
+  },
+  "TinyServe int8 weights": {
+   "prompts_identical": 9,
+   "share_of_tokens_before_first_difference": 0.3717596828301311,
+   "differences": [
+    {
+     "kind": "english",
+     "prompt_tokens": 34,
+     "same_tokens_before": 14,
+     "gap_between_two_best_scores": 0.03634452819824219
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 40,
+     "same_tokens_before": 18,
+     "gap_between_two_best_scores": 0.04017162322998047
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 39,
+     "same_tokens_before": 32,
+     "gap_between_two_best_scores": 0.13521385192871094
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 39,
+     "same_tokens_before": 28,
+     "gap_between_two_best_scores": 0.18799972534179688
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 39,
+     "same_tokens_before": 35,
+     "gap_between_two_best_scores": 0.05724143981933594
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 38,
+     "same_tokens_before": 18,
+     "gap_between_two_best_scores": 0.07874107360839844
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 38,
+     "same_tokens_before": 20,
+     "gap_between_two_best_scores": 0.11393356323242188
+    },
+    {
+     "kind": "english",
+     "prompt_tokens": 40,
+     "same_tokens_before": 29,
+     "gap_between_two_best_scores": 0.09175872802734375
+    },
+    {
+     "kind": "code",
+     "prompt_tokens": 42,
+     "same_tokens_before": 39,
+     "gap_between_two_best_scores": 0.11656761169433594
+    },
+    {
+     "kind": "code",
+     "prompt_tokens": 34,
+     "same_tokens_before": 5,
+     "gap_between_two_best_scores": 0.17491722106933594
+    },
+    {
+     "kind": "code",
+     "prompt_tokens": 43,
+     "same_tokens_before": 14,
+     "gap_between_two_best_scores": 0.027708053588867188
+    },
+    {
+     "kind": "code",
+     "prompt_tokens": 41,
+     "same_tokens_before": 78,
+     "gap_between_two_best_scores": 0.022216796875
+    },
+    {
+     "kind": "code",
+     "prompt_tokens": 38,
+     "same_tokens_before": 15,
+     "gap_between_two_best_scores": 0.11302947998046875
+    },
+    {
+     "kind": "maths",
+     "prompt_tokens": 45,
+     "same_tokens_before": 32,
+     "gap_between_two_best_scores": 0.015117645263671875
+    },
+    {
+     "kind": "maths",
+     "prompt_tokens": 37,
+     "same_tokens_before": 54,
+     "gap_between_two_best_scores": 0.07863426208496094
+    },
+    {
+     "kind": "maths",
+     "prompt_tokens": 38,
+     "same_tokens_before": 79,
+     "gap_between_two_best_scores": 0.07416343688964844
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 51,
+     "same_tokens_before": 42,
+     "gap_between_two_best_scores": 0.03625679016113281
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 35,
+     "same_tokens_before": 2,
+     "gap_between_two_best_scores": 0.07672882080078125
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 43,
+     "same_tokens_before": 37,
+     "gap_between_two_best_scores": 0.03639984130859375
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 40,
+     "same_tokens_before": 14,
+     "gap_between_two_best_scores": 0.023935317993164062
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 37,
+     "same_tokens_before": 64,
+     "gap_between_two_best_scores": 0.07546234130859375
+    },
+    {
+     "kind": "languages",
+     "prompt_tokens": 39,
+     "same_tokens_before": 78,
+     "gap_between_two_best_scores": 0.061890602111816406
+    },
+    {
+     "kind": "odd input",
+     "prompt_tokens": 37,
+     "same_tokens_before": 7,
+     "gap_between_two_best_scores": 0.17595291137695312
+    },
+    {
+     "kind": "odd input",
+     "prompt_tokens": 30,
+     "same_tokens_before": 25,
+     "gap_between_two_best_scores": 0.03631782531738281
+    },
+    {
+     "kind": "odd input",
+     "prompt_tokens": 36,
+     "same_tokens_before": 12,
+     "gap_between_two_best_scores": 0.057445526123046875
+    },
+    {
+     "kind": "chat with several turns",
+     "prompt_tokens": 30,
+     "same_tokens_before": 22,
+     "gap_between_two_best_scores": 0.21787452697753906
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 339,
+     "same_tokens_before": 73,
+     "gap_between_two_best_scores": 0.08990097045898438
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 639,
+     "same_tokens_before": 30,
+     "gap_between_two_best_scores": 0.1418437957763672
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 1039,
+     "same_tokens_before": 17,
+     "gap_between_two_best_scores": 0.07730674743652344
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 1439,
+     "same_tokens_before": 7,
+     "gap_between_two_best_scores": 0.052165985107421875
+    },
+    {
+     "kind": "long prompt",
+     "prompt_tokens": 1896,
+     "same_tokens_before": 48,
+     "gap_between_two_best_scores": 0.029632568359375
+    }
+   ]
+  }
+ },
+ "perplexity_on_100_other_reviews": {
+  "transformers fp32": 38.59310340501787,
+  "TinyServe bf16 weights": 38.593103584175026,
+  "TinyServe int8 weights": 38.58718653022591
+ }
+}

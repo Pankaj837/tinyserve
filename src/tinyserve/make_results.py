@@ -75,7 +75,29 @@ with one block per head.
 """
 
 
+def fresh_section(f: dict) -> str:
+    n, e = f["prompts"], f["engines"]
+    rows = "\n".join(f"| {name} | {r['prompts_identical']} of {n} | {100 * r['share_of_tokens_before_first_difference']:.1f}% |" for name, r in e.items())
+    gaps = [d["gap_between_two_best_scores"] for r in e.values() for d in r["differences"]]
+    p = f["perplexity_on_100_other_reviews"]
+    return f"""### {n} prompts it had never seen
+
+Written after the engine was final: questions, code, maths, eight other languages, emoji and odd spacing, chats with several turns,
+and long prompts up to {f['longest_prompt_tokens']:,} tokens. Up to 128 new tokens each, {f['tokens_compared']:,} in all, compared with transformers fp32:
+
+| Setup | Answers identical | Tokens before the first difference |
+|---|---|---|
+{rows}
+
+Every difference starts where the reference's two best next tokens are almost tied (score gap at most {max(gaps):.2f}), so a very
+small numerical difference decides. That is why transformers in bf16 leaves its own fp32 answer, and why int8 answers are often worded differently even though
+perplexity on 100 other reviews does not move ({p['TinyServe bf16 weights']:.3f} for bf16 weights, {p['TinyServe int8 weights']:.3f} for int8, {p['transformers fp32']:.3f} for transformers fp32).
+
+"""
+
+
 def build():
+    fresh = load("fresh")
     sp, q = load("speed"), load("quality")
     st = sp["setups"]
     best_hf_name = max((k for k in st if k.startswith("transformers")), key=lambda k: st[k]["decode_tokens_per_s"])
@@ -110,7 +132,7 @@ after a warm-up; medians shown.
 - Greedy answers to all {sp['prompts']} prompts are token-for-token the same as transformers fp32 (test).
 - Processing the prompt 1, 3 or 16 tokens at a time, and the CUDA graph, give the same tokens (tests).
 
-## 2. Speed (new tokens per second after the first; time to the first new token)
+{fresh_section(fresh)}## 2. Speed (new tokens per second after the first; time to the first new token)
 
 | Setup | Tokens/s | First token |
 |---|---|---|
@@ -150,7 +172,7 @@ rounding difference once two tokens are nearly tied.
 | Decode speed, bf16 weights | **{bf['decode_tokens_per_s']:.0f} tokens/s** vs {hf_best:.0f} for transformers (eager){'' if best_hf_name.endswith('(eager)') else f" and {hfc_best:.0f} with {best_hf_name.split(', ', 2)[-1]}"} (their best of {len(hist)} runs) |
 | Share of the GPU's measured memory speed used (bf16) | {100 * used(bf, 'bf16') / bw:.0f}% |
 | Decode speed, int8 weights | {i8['decode_tokens_per_s']:.0f} tokens/s |
-| Matches transformers | every layer to {q['layer_max_relative_difference']:.0e}; same greedy tokens on all test prompts |
+| Matches transformers | every layer to {q['layer_max_relative_difference']:.0e}; same greedy tokens on all {sp['prompts']} test prompts and on {fresh['engines']['TinyServe bf16 weights']['prompts_identical']} of {fresh['prompts']} new ones (up to {fresh['longest_prompt_tokens']:,} tokens long) |
 | int8 perplexity change | {ppl['TinyServe bf16 weights']:.3f} -> {ppl['TinyServe int8 weights']:.3f} |
 {END}"""
     return results, block

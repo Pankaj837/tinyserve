@@ -9,5 +9,6 @@ $PY -m src.tinyserve.export
 $PY -m src.tinyserve.reference
 $PY -m pytest -q
 $PY -m src.tinyserve.quality
+$PY -m src.tinyserve.fresh
 $PY -m src.tinyserve.bench
 $PY -m src.tinyserve.make_results

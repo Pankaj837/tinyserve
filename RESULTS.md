@@ -12,6 +12,21 @@ after a warm-up; medians shown.
 - Greedy answers to all 8 prompts are token-for-token the same as transformers fp32 (test).
 - Processing the prompt 1, 3 or 16 tokens at a time, and the CUDA graph, give the same tokens (tests).
 
+### 40 prompts it had never seen
+
+Written after the engine was final: questions, code, maths, eight other languages, emoji and odd spacing, chats with several turns,
+and long prompts up to 1,896 tokens. Up to 128 new tokens each, 3,279 in all, compared with transformers fp32:
+
+| Setup | Answers identical | Tokens before the first difference |
+|---|---|---|
+| transformers bf16 | 15 of 40 | 46.3% |
+| TinyServe bf16 weights | 40 of 40 | 100.0% |
+| TinyServe int8 weights | 9 of 40 | 37.2% |
+
+Every difference starts where the reference's two best next tokens are almost tied (score gap at most 0.22), so a very
+small numerical difference decides. That is why transformers in bf16 leaves its own fp32 answer, and why int8 answers are often worded differently even though
+perplexity on 100 other reviews does not move (38.593 for bf16 weights, 38.587 for int8, 38.593 for transformers fp32).
+
 ## 2. Speed (new tokens per second after the first; time to the first new token)
 
 | Setup | Tokens/s | First token |
