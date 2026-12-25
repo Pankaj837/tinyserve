@@ -1,7 +1,7 @@
 """Converts the Hugging Face checkpoint into one flat file the C++ engine reads.
 
 File layout: first line "TINYSERVE 1 <n_tensors>", then one line per tensor "name dtype n_dims d0 d1 ... offset nbytes"
-(offset counted from the end of the header, which is padded to 4096 bytes), then the raw little-endian data.
+(offset counted from the end of the header, which is padded to 16384 bytes), then the raw little-endian data.
 q/k/v projections are fused into one matrix (and bias) and gate/up into one matrix, so each needs one kernel call.
 
 Run:  python -m src.tinyserve.export          (writes models/qwen2.5-0.5b.bf16.bin, about 0.99 GB)
