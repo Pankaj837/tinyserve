@@ -5,6 +5,8 @@ no PyTorch inside the engine. It loads the weights, runs every layer with its ow
 generates text greedily. Measured on a laptop RTX 3050 against Hugging Face transformers; with bf16 weights it gave the
 same answers, token for token, on all 48 tested prompts.
 
+### [Try the online demo](https://tinyserve-demo.streamlit.app/) (recorded answers played at the measured speeds, since the free website has no GPU; it may need a minute to wake up)
+
 **Why it matters:** answering one user at a time is limited by how fast the GPU can read the weights, not by arithmetic.
 This engine reaches 90% of the GPU's measured copy speed, where compiled transformers reaches about half.
 
