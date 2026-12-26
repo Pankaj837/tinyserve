@@ -58,8 +58,9 @@ argmax.
   prompt attention reads each cached key once per 8 tokens and 7 heads, with a running softmax.
 - **Long chats**: attention for each new token is split over the cache in chunks of 64 positions across many
   blocks, then merged, so decode speed barely drops as the chat grows (see RESULTS.md).
-- **CUDA graph**: the 243 kernel launches of one decode step (10 per layer, plus argmax) are recorded once and
-  replayed, which removes the CPU launch cost; the next token never leaves the GPU until it is read back.
+- **CUDA graph**: the 244 kernel launches of one decode step (10 per layer, embedding, final norm, output layer and
+  argmax) are recorded once and replayed, which removes the CPU launch cost; the next token never leaves the GPU
+  until it is read back.
 - **int8 weights** (optional): each weight row is stored as int8 with one fp32 scale, halving the bytes read per
   token. Quality is measured, not assumed.
 

@@ -63,6 +63,10 @@ transformers launches each GPU step from Python, so its speed probably follows t
 TinyServe replays one CUDA graph per token and barely moves. The engine's own code also changed a little between runs.
 The headline numbers compare TinyServe with the
 **best** transformers run, not the latest.
+
+The two first-token columns are not timed the same way: TinyServe's is GPU time between two CUDA events inside the
+engine, while transformers' is the wall-clock time of a whole one-token `generate` call, Python set-up included. So
+the first-token gap favours TinyServe somewhat; the tokens/s columns are measured alike.
 """
 
 
