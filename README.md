@@ -69,7 +69,8 @@ argmax.
 
 ## Run it
 
-Needs an NVIDIA GPU (built for RTX 30xx, `sm_86`; set `ARCH` for others), WSL2 or Linux, Python 3.12.
+Needs an NVIDIA GPU (built for RTX 30xx, `sm_86`; set `ARCH` for others), Ubuntu 24.04 (WSL2 or Linux; the CUDA 13.0 headers clash with later
+releases), g++ and Python 3.12.
 
 ```bash
 git clone https://github.com/Pankaj837/tinyserve && cd tinyserve
