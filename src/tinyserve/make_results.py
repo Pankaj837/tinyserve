@@ -39,27 +39,29 @@ The default prompt path multiplies on the tensor cores. Activations are fp32, so
 tests) for twice the tensor-core work; "bf16 activations" drops the low part. Attention for the prompt reads each cached
 key once per 8 tokens and 7 heads, with a running softmax. Together: {old / best:.1f}x faster than the matrix-vector
 path; {verdict} ({best:.0f} vs {hf:.0f} ms). Further speed would need hand-written `mma` instructions and deeper
-pipelining (the `wmma` kernel reaches about half of the GPU's tensor-core peak).
+pipelining.
 """
 
 
-EAGER = "transformers, bf16 (eager)"
+EAGER = "transformers, bf16 (eager)"                    # its name in the reports
+EAGER_SHOWN = "transformers, bf16 (default settings)"   # "eager" would suggest the slow attention mode; it runs SDPA
 
 
 def history_section(hist: list) -> str:
-    """Every benchmark run, because transformers' speed moves with the CPU clock while TinyServe's does not."""
+    """Every benchmark run, because transformers' speed changes a lot from run to run."""
     names = [k for k in hist[0]["decode_tokens_per_s"] if all(k in r["decode_tokens_per_s"] for r in hist)]
     head = "| Run | " + " | ".join(names) + " |\n|---|" + "---|" * len(names)
     rows = "\n".join(f"| {i + 1} ({r['date']}) | " + " | ".join(
         f"{r['decode_tokens_per_s'][k]:.0f}" if k in r["decode_tokens_per_s"] else "-" for k in names) + " |"
         for i, r in enumerate(hist))
-    return f"""**Every run (decode tokens/s, GPU idle each time):**
+    return f"""**Every run (decode tokens/s):**
 
 {head}
 {rows}
 
-transformers launches each GPU step from Python, so its speed follows the laptop CPU's clock, which changes from run
-to run; TinyServe replays one CUDA graph per token and stays the same. The headline numbers compare TinyServe with the
+transformers launches each GPU step from Python, so its speed probably follows the laptop CPU's clock (not recorded);
+TinyServe replays one CUDA graph per token and barely moves. The engine's own code also changed a little between runs.
+The headline numbers compare TinyServe with the
 **best** transformers run, not the latest.
 """
 
@@ -128,9 +130,11 @@ after a warm-up; medians shown.
 ## 1. Correctness
 
 - Every one of the 24 layers matches Hugging Face transformers (fp32) on a {q.get('layer_test_tokens', 'chat')}-token
-  prompt: largest relative difference {q['layer_max_relative_difference']:.0e} (the test allows 1e-3).
-- Greedy answers to all {sp['prompts']} prompts are token-for-token the same as transformers fp32 (test).
-- Processing the prompt 1, 3 or 16 tokens at a time, and the CUDA graph, give the same tokens (tests).
+  prompt, fed one token at a time: largest difference {q['layer_max_relative_difference']:.0e} of the largest value in that layer's output
+  (the test allows 1e-3).
+- Greedy answers to all {sp['prompts']} prompts are token-for-token the same as transformers fp32, 64 new tokens each (test).
+- Processing the prompt 1, 3, 16 or 128 tokens at a time (24 new tokens), and the CUDA graph on or off (32), give the same
+  tokens on 3 prompts (tests).
 
 {fresh_section(fresh)}## 2. Speed (new tokens per second after the first; time to the first new token)
 
@@ -147,7 +151,7 @@ GPU state when the run started / ended: `{sp['gpu_before']}` / `{sp['gpu_after']
 speed. A plain GPU memory copy here reaches {bw:.0f} GB/s (measured, {sp['copy_bandwidth_gb_s_after']:.0f} GB/s after the run).
 Reading {wb['bf16'] / 1e9:.3f} GB of bf16 weights per token, TinyServe moves {used(bf, 'bf16'):.0f} GB/s
 ({100 * used(bf, 'bf16') / bw:.0f}% of that copy speed); with int8 ({wb['int8'] / 1e9:.3f} GB per token) {used(i8, 'int8'):.0f} GB/s
-({100 * used(i8, 'int8') / bw:.0f}%). The ceiling for bf16 weights is therefore about {bw * 1e9 / wb['bf16']:.0f} tokens/s on this GPU.
+({100 * used(i8, 'int8') / bw:.0f}%). At copy speed, bf16 weights would allow about {bw * 1e9 / wb['bf16']:.0f} tokens/s.
 
 ## 3. Does int8 hurt?
 
@@ -169,13 +173,13 @@ rounding difference once two tokens are nearly tied.
     block = f"""{START}
 | | Result (RTX 3050 laptop GPU, batch 1) |
 |---|---|
-| Decode speed, bf16 weights | **{bf['decode_tokens_per_s']:.0f} tokens/s** vs {hf_best:.0f} for transformers (eager){'' if best_hf_name.endswith('(eager)') else f" and {hfc_best:.0f} with {best_hf_name.split(', ', 2)[-1]}"} (their best of {len(hist)} runs) |
+| Decode speed, bf16 weights | **{bf['decode_tokens_per_s']:.0f} tokens/s** vs {hf_best:.0f} for transformers with default settings{'' if best_hf_name.endswith('(eager)') else f" and {hfc_best:.0f} with {best_hf_name.split(', ', 2)[-1]}"} (their best of {len(hist)} runs) |
 | Share of the GPU's measured memory speed used (bf16) | {100 * used(bf, 'bf16') / bw:.0f}% |
-| Decode speed, int8 weights | {i8['decode_tokens_per_s']:.0f} tokens/s |
-| Matches transformers | every layer to {q['layer_max_relative_difference']:.0e}; same greedy tokens on all {sp['prompts']} test prompts and on {fresh['engines']['TinyServe bf16 weights']['prompts_identical']} of {fresh['prompts']} new ones (up to {fresh['longest_prompt_tokens']:,} tokens long) |
-| int8 perplexity change | {ppl['TinyServe bf16 weights']:.3f} -> {ppl['TinyServe int8 weights']:.3f} |
+| Decode speed, int8 weights | {i8['decode_tokens_per_s']:.0f} tokens/s; same answer on {fresh['engines']['TinyServe int8 weights']['prompts_identical']} of {fresh['prompts']} new prompts, often worded differently |
+| Matches transformers fp32 (bf16 weights) | every layer to {q['layer_max_relative_difference']:.0e}; same greedy tokens on all {sp['prompts']} test prompts and on {fresh['engines']['TinyServe bf16 weights']['prompts_identical']} of {fresh['prompts']} new ones (up to {fresh['longest_prompt_tokens']:,} tokens long) |
+| int8 perplexity on 100 reviews (lower is better) | {ppl['TinyServe bf16 weights']:.3f} -> {ppl['TinyServe int8 weights']:.3f} |
 {END}"""
-    return results, block
+    return results.replace(EAGER, EAGER_SHOWN), block
 
 
 def readme_block(text):
