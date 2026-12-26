@@ -29,7 +29,7 @@ constexpr int MAXT = 128;                // prompt tokens per pass
 constexpr int GEMV_GROUP = 16;           // most tokens one matrix-vector call handles (comparison mode)
 constexpr int SHM_LIMIT = 96 * 1024;     // shared memory a block may use on sm_86
 
-std::string g_error;
+thread_local std::string g_error;   // one per thread: two engines may fail in two threads at once
 
 #define CK(x)                                                                                    \
     do {                                                                                         \
