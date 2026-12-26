@@ -1,0 +1,2 @@
+# Python 3.12, no GPU: the online page that replays recorded runs
+streamlit==1.68.0

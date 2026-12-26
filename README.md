@@ -37,7 +37,8 @@ Full tables: [RESULTS.md](RESULTS.md).
 | Tests: every layer, greedy tokens, prompt grouping, CUDA graph, file format, claims | `tests/` |
 | Second exam on 40 new prompts | `src/tinyserve/fresh.py` |
 | Speed and int8 quality measurements | `src/tinyserve/bench.py`, `src/tinyserve/quality.py` |
-| Demo: chat through the engine, compare with transformers | `src/tinyserve/app.py` |
+| Live demo: chat through the engine, compare with transformers (needs the GPU) | `src/tinyserve/app.py` |
+| Online page without a GPU: plays recorded answers at the measured speeds | `demo/`, `src/tinyserve/record.py` |
 
 ### How a token is made
 
@@ -74,7 +75,7 @@ python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 pip install nvidia-cuda-nvcc==13.0.88 nvidia-cuda-crt==13.0.88 nvidia-nvvm==13.0.88 nvidia-cuda-cccl==13.0.85
 bash setup/run_all.sh          # build, export weights (~1 GB), reference, tests, quality, speed
-streamlit run src/tinyserve/app.py     # the demo
+streamlit run src/tinyserve/app.py     # the live demo: type anything
 ```
 
 ```python
