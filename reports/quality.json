@@ -3,8 +3,8 @@
  "tokens_scored": 9077,
  "perplexity": {
   "transformers fp32": 40.37411885924995,
-  "TinyServe bf16 weights": 40.37411889782041,
-  "TinyServe int8 weights": 40.25154282279639
+  "TinyServe bf16 weights": 40.374119007416574,
+  "TinyServe int8 weights": 40.25154201861548
  },
  "greedy_tokens_same_as_fp32_reference": {
   "TinyServe bf16 weights": 1.0,
@@ -12,5 +12,5 @@
   "transformers bf16": 0.706
  },
  "layer_test_tokens": 34,
- "layer_max_relative_difference": 2.93237480946118e-05
+ "layer_max_relative_difference": 3.281467070337385e-05
 }

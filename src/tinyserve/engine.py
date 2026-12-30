@@ -57,6 +57,8 @@ class Engine:
         self._handle()
         if max_new < 0:
             raise ValueError("max_new must be 0 or more")
+        if len(prompt_ids) + max_new > self.max_seq:  # before the output array is allocated or ctypes wraps max_new
+            raise RuntimeError("prompt + new tokens exceed the cache")
         if any(not 0 <= int(i) < V for i in prompt_ids):  # ctypes would silently wrap ids beyond 32 bits
             raise ValueError("token id outside the vocabulary")
         p = (ctypes.c_int * len(prompt_ids))(*prompt_ids)
