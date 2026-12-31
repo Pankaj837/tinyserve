@@ -59,7 +59,7 @@ def test_prompt_in_groups_gives_same_tokens(engine, greedy, chunk, kernel):
 
 
 def test_matrix_multiply_prompt_matches_matrix_vector_logits(engine, greedy):
-    """The prompt's last-token logits from the tiled kernel and from one-token-at-a-time steps agree closely."""
+    """The cache filled by the matrix-multiply prompt path gives the same last-token logits as one-token-at-a-time steps."""
     ids = greedy["fp32"][1]["prompt_ids"]
     a = None
     for p, t in enumerate(ids):
@@ -79,6 +79,9 @@ def test_cuda_graph_gives_same_tokens(engine, greedy):
 def test_cache_limit_is_an_error_not_a_crash(engine):
     with pytest.raises(RuntimeError):
         engine.generate([1] * 500, 64)
+    for huge in (2**31 - 1, 2**32 + 5):  # would overflow, or be cut to 5, as a 32-bit int
+        with pytest.raises(RuntimeError, match="exceed the cache"):
+            engine.generate([1], huge)
     with pytest.raises(RuntimeError):
         engine.forward(1, 512)
 
@@ -112,6 +115,17 @@ def test_clear_errors_for_bad_arguments(engine):
     with pytest.raises(RuntimeError, match="vocabulary"):
         engine.forward(151936, 0)
     assert engine.generate([5], 0)[0] == []
+
+
+def test_int8_mostly_picks_the_same_next_token():
+    """int8 changes the numbers a little, so this asks for the same top token at 30 of the 34 positions (32 when written)."""
+    r = np.load(REF / "ref_layers.npz")
+    e = Engine(OUT, max_seq=64, int8=True)
+    try:
+        same = sum(e.forward(int(t), p).argmax() == r["logits"][p].argmax() for p, t in enumerate(r["ids"]))
+    finally:
+        e.close()
+    assert same >= 30, same
 
 
 def test_use_after_close_raises_instead_of_crashing():

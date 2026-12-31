@@ -712,11 +712,11 @@ int quantize(Model& m, Mat& W) {  // bf16 -> int8 with a symmetric per-row scale
     }
     void *dq, *ds;
     CK(cudaMalloc(&dq, n));
+    m.extra.push_back(dq);  // recorded at once, so a later failure still frees it
     CK(cudaMalloc(&ds, W.rows * sizeof(float)));
+    m.extra.push_back(ds);
     CK(cudaMemcpy(dq, q.data(), n, cudaMemcpyHostToDevice));
     CK(cudaMemcpy(ds, sc.data(), W.rows * sizeof(float), cudaMemcpyHostToDevice));
-    m.extra.push_back(dq);
-    m.extra.push_back(ds);
     W.q = (const int8_t*)dq;
     W.scale = (const float*)ds;
     return 0;
@@ -797,9 +797,9 @@ int load(Model& m, const char* path, int max_seq, bool int8) {
     CK(cudaMalloc(&m.vc, kv));
     CK(cudaMalloc(&m.tok, MAXT * sizeof(int)));
     CK(cudaMalloc(&m.xsplit, 2 * (size_t)MAXT * FF * sizeof(__nv_bfloat16)));
+    m.extra.push_back(m.xsplit);
     CK(cudaMalloc(&m.att_part, (size_t)H * ((max_seq + DA_CH - 1) / DA_CH) * (HD + 2) * sizeof(float)));
     m.extra.push_back(m.att_part);
-    m.extra.push_back(m.xsplit);
     CK(cudaMalloc(&m.pos, sizeof(int)));
     // rotary tables, computed like the reference: fp32 inverse frequencies times fp32 position
     std::vector<float> c((size_t)max_seq * HD / 2), s(c.size());
@@ -871,7 +871,8 @@ int ts_generate(void* h, const int* prompt, int n_prompt, int max_new, int eos, 
     Model& m = *(Model*)h;
     if (n_prompt < 1) return g_error = "the prompt is empty", -1;
     if (max_new < 0) return g_error = "max_new must be 0 or more", -1;
-    if (n_prompt + max_new > m.max_seq) return g_error = "prompt + new tokens exceed the cache", -1;
+    if (max_new > m.max_seq - n_prompt)  // written as a subtraction: the sum could overflow an int
+        return g_error = "prompt + new tokens exceed the cache", -1;
     for (int i = 0; i < n_prompt; ++i)  // an id past the vocabulary would read outside the embedding table
         if (prompt[i] < 0 || prompt[i] >= V) return g_error = "token id outside the vocabulary", -1;
     Events ev;  // destroyed on every return path

@@ -26,7 +26,7 @@ class FakeLib:
 
 def test_two_threads_take_turns_on_one_engine():
     e = Engine.__new__(Engine)
-    e.lock, e.lib, e.h = threading.RLock(), FakeLib(), 1
+    e.lock, e.lib, e.h, e.max_seq = threading.RLock(), FakeLib(), 1, 512
     threads = [threading.Thread(target=e.generate, args=([1, 2], 4)) for _ in range(5)]
     for t in threads:
         t.start()
